@@ -513,16 +513,19 @@ int main(int argc, char** argv)
                         float* o = lg.data() + static_cast<size_t>(j) * RepairerNet::N_OUT;
                         o[0] = static_cast<float>(keep.data[row + j]);
 
-                        for (int q = 0; q < RepairerNet::N_DON; q++)
+                        for (int q = 0; q < RepairerNet::N_DON; q++) {
                             o[1 + q] = static_cast<float>(don.data[(row + j) * RepairerNet::N_DON + q]);
+                        }
 
-                        for (int q = 0; q < RepairerNet::N_DR; q++)
+                        for (int q = 0; q < RepairerNet::N_DR; q++) {
                             o[1 + RepairerNet::N_DON + q] =
                                 static_cast<float>(dur.data[(row + j) * RepairerNet::N_DR + q]);
+                        }
 
-                        for (int q = 0; q < 2 * RepairerNet::N_INS; q++)
+                        for (int q = 0; q < 2 * RepairerNet::N_INS; q++) {
                             o[1 + RepairerNet::N_DON + RepairerNet::N_DR + q] =
                                 static_cast<float>(ins.data[(row + j) * 2 * RepairerNet::N_INS + q]);
+                        }
                     }
 
                     std::vector<int> pitch, vel;
@@ -715,11 +718,14 @@ int main(int argc, char** argv)
                 for (int g = 0; g < 6; g++) {
                     double mx = 0;
 
-                    for (int i = 0; i < n; i++)
-                        for (int j = groups[g][0]; j < groups[g][1]; j++)
+                    for (int i = 0; i < n; i++) {
+                        for (int j = groups[g][0]; j < groups[g][1]; j++) {
                             mx = std::max(mx,
                                           std::abs(cf[static_cast<size_t>(i) * 110 + j]
                                                    - cref.data[static_cast<size_t>(i) * 110 + j]));
+                        }
+                    }
+
                     std::printf("    %-20s max_abs %.3e\n", gname[g], mx);
                 }
 

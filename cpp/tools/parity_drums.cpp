@@ -352,8 +352,8 @@ int main(int argc, char** argv)
         DrumTranscriber dt(mf, be);
 
         if (arg(argc, argv, "--cq-chunk", "")[0] != '\0') {
-            dt.nets().setCqChunk(
-                std::stoi(arg(argc, argv, "--cq-chunk", "0"))); // force / disable the windowed cq branch
+            // force / disable the windowed cq branch
+            dt.nets().setCqChunk(std::stoi(arg(argc, argv, "--cq-chunk", "0")));
         }
 
         std::printf(

@@ -122,8 +122,9 @@ namespace
         ggml_tensor* neg_mean = ggml_scale(ctx, groupSum(x), -inv_n); // [1, G]
         ggml_tensor* d = ggml_add(ctx, x, perChannel(neg_mean)); // x - mean
         ggml_tensor* var = ggml_scale_bias(ctx, groupSum(ggml_mul(ctx, d, d)), inv_n, eps); // var + eps
-        ggml_tensor* a =
-            ggml_div(ctx, ggml_reshape_4d(ctx, gamma, 1, 1, C, 1), perChannel(ggml_sqrt(ctx, var))); // gamma / std
+
+        // gamma / std
+        ggml_tensor* a = ggml_div(ctx, ggml_reshape_4d(ctx, gamma, 1, 1, C, 1), perChannel(ggml_sqrt(ctx, var)));
         return ggml_add(ctx, ggml_mul(ctx, d, a), ggml_reshape_4d(ctx, beta, 1, 1, C, 1));
     }
 

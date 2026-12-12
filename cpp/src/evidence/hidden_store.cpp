@@ -117,6 +117,7 @@ void HiddenStore::window(int tap, int g0, int a, int b, const float* w, const fl
             }
         }
     });
+
     mAccumS += seconds(t_start);
 }
 

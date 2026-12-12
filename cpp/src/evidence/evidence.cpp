@@ -79,6 +79,7 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
     std::stable_sort(by_bucket.begin(), by_bucket.end(), [&](size_t a, size_t b) {
         return RepairerNet::bucket(wins[a].hi - wins[a].lo) < RepairerNet::bucket(wins[b].hi - wins[b].lo);
     });
+
     std::vector<int> pitch, vel;
     std::vector<float> on, dur, evw, logits;
 

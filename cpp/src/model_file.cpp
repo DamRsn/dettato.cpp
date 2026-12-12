@@ -26,8 +26,8 @@ ModelFile::ModelFile(const std::string& path, ggml_backend_t backend)
     DTT_CHECK(mBuffer != nullptr, "cannot allocate the weights on the device");
     ggml_backend_buffer_set_usage(mBuffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
 
-    std::unique_ptr<FILE, int (*)(FILE*)> f(ggml_fopen(path.c_str(), "rb"),
-                                            &std::fclose); // UTF-8 name, like gguf_init_from_file
+    // UTF-8 name, like gguf_init_from_file
+    std::unique_ptr<FILE, int (*)(FILE*)> f(ggml_fopen(path.c_str(), "rb"), &std::fclose);
     DTT_CHECK(f != nullptr, "cannot open %s", path.c_str());
     const size_t data0 = gguf_get_data_offset(mGguf);
     std::vector<uint8_t> tmp;

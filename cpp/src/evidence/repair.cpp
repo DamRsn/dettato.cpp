@@ -355,6 +355,7 @@ namespace
 
             return x.on < y.on;
         });
+
         std::vector<char> keep(n, 1);
 
         for (size_t j = 0; j + 1 < n; j++) {

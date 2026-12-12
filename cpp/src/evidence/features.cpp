@@ -436,6 +436,7 @@ void inputNotes(const std::vector<TranscribedNote>& notes, std::vector<InNote>& 
 
         return raw[a].pitch < raw[b].pitch;
     });
+
     k.resize(n);
 
     for (size_t i = 0; i < n; i++) {

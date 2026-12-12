@@ -58,8 +58,9 @@ public:
         std::vector<float> s15; // B x N x nTaps x tapDim, standardised over the window's notes
         std::vector<int32_t> pitch; // B x N: pitch embedding row
         std::vector<int32_t> rowOn; // B x N: row of (window, onset frame, lane) in LaneFront's output
-        std::vector<int32_t> csOn,
-            csOff; // B x N: rows of (window, frame, lane) in its time cumsum (Tq + 1 rows per lane)
+
+        // B x N: rows of (window, frame, lane) in its time cumsum (Tq + 1 rows per lane)
+        std::vector<int32_t> csOn, csOff;
         std::vector<float> len; // B x N: max(end - onset, 1) frames
         std::vector<float> cosv, sinv; // B x N x headDim: rotary cos / sin (both halves)
         std::vector<float> mask; // B x N (key j valid -> 0, padding -> -inf); expanded to (N, N) per window

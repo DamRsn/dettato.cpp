@@ -98,8 +98,9 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
 {
     const int64_t C = x->ne[0], P = x->ne[1], T = x->ne[2], B = x->ne[3];
     const int64_t D = C / mNH; // the true head dim (46)
-    const int64_t Dp =
-        w.qkv_w->ne[1] / (3 * mNH); // stored, zero-padded head dim (48: flash attention needs a multiple of 8)
+
+    // stored, zero-padded head dim (48: flash attention needs a multiple of 8)
+    const int64_t Dp = w.qkv_w->ne[1] / (3 * mNH);
     const int64_t HD = mNH * Dp;
 
     // sequences: pitch -> the lanes of each frame; time -> the frames of each lane
@@ -152,8 +153,9 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
 
     if (mFlashAttn) {
         // fused softmax(q k^T * scale + mask) v; the result comes back permuted, [Dp, H, Lq, N]
-        ggml_tensor* m16 =
-            mask != nullptr ? ggml_cast(ctx, mask, GGML_TYPE_F16) : nullptr; // flash attention reads an f16 mask
+
+        // flash attention reads an f16 mask
+        ggml_tensor* m16 = mask != nullptr ? ggml_cast(ctx, mask, GGML_TYPE_F16) : nullptr;
         o = ggml_flash_attn_ext(ctx, q, k, ggml_permute(ctx, v, 0, 2, 1, 3), m16, scale, 0.0f, 0.0f);
         accF32(o);
     } else {
@@ -166,8 +168,8 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
         o = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3)); // [Dp, H, L, N]
     }
 
-    o = linear(
-        ctx, w.out_w, w.out_b, ggml_reshape_2d(ctx, o, HD, L * N)); // zero columns for the pad dims; layer scale folded
+    // zero columns for the pad dims; layer scale folded
+    o = linear(ctx, w.out_w, w.out_b, ggml_reshape_2d(ctx, o, HD, L * N));
 
     if (time_axis) {
         o = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_4d(ctx, o, C, T, P, B), 0, 2, 1, 3));

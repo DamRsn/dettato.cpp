@@ -140,8 +140,9 @@ namespace
 
 struct Pipeline::Impl {
     std::unique_ptr<Backend> be;
-    std::unique_ptr<Backend>
-        be_drums; // on a GPU the drum model runs alongside the transcriber, on its own backend instance
+
+    // on a GPU the drum model runs alongside the transcriber, on its own backend instance
+    std::unique_ptr<Backend> be_drums;
     std::unique_ptr<ModelFile> mf;
     std::unique_ptr<Transcriber> tr;
     std::unique_ptr<EvidenceRepairer> rep;
@@ -514,6 +515,7 @@ std::expected<Transcription, Error>
                 I.gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, tr, [&](float g) {
                     return report(Stage::Grouping, 0.5f * g);
                 });
+
             gr_sink.reset();
             I.tr.reset(); // its last use
             trimHeap(); // and the buffers of the pass
@@ -560,6 +562,7 @@ std::expected<Transcription, Error>
         std::stable_sort(out.notes.begin(), out.notes.end(), [](const Note& a, const Note& b) {
             return std::tie(a.onset, a.track, a.pitch) < std::tie(b.onset, b.track, b.pitch);
         });
+
         report(Stage::Drums, 1.0f);
         return out;
     } catch (const Cancelled&) {

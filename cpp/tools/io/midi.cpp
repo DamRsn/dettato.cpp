@@ -118,6 +118,7 @@ std::vector<unsigned char> writeMidi(const std::vector<MidiTrack>& tracks)
         std::stable_sort(ev.begin(), ev.end(), [](const Ev& x, const Ev& y) {
             return std::tie(x.tick, x.on) < std::tie(y.tick, y.on);
         });
+
         int64_t last = 0;
 
         for (const Ev& x: ev) {

@@ -415,6 +415,7 @@ namespace
 
             return notes[a][2] < notes[b][2];
         });
+
         g.on.resize(N);
         g.off.resize(N);
         g.pitch.resize(N);
@@ -740,6 +741,7 @@ namespace
             parallelFor(b - a, mThreads, [&](int k) {
                 accumHalf(dst[k], data + static_cast<size_t>(a + k - g0) * L * C, w[k], static_cast<size_t>(L) * C);
             });
+
             mPeak = std::max(mPeak, bytes());
         }
 
@@ -1189,6 +1191,7 @@ GroupPredictions
 
             mNet->fillSlot(in, k, *mFront, nt.data(), nr, ft.data(), in.X.data() + k * xs, Pw[k].data());
         });
+
         mNet->run(in);
         mNet->heads(heads);
         mNet->hidden(hidden);
@@ -1389,6 +1392,7 @@ std::vector<GroupTrack> Grouper::tracks(const GroupFeatures& f, NoteGroups group
 
             return onr[a] < onr[b];
         });
+
         std::vector<int> keep;
         int last = -1;
 

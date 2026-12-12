@@ -356,6 +356,7 @@ std::vector<TranscribedNote> Transcriber::notes(const Maps& maps) const
     std::stable_sort(rows.begin(), rows.end(), [](const TranscribedNote& a, const TranscribedNote& b) {
         return std::tie(a.onset, a.offset, a.pitch) < std::tie(b.onset, b.offset, b.pitch);
     });
+
     return rows;
 }
 

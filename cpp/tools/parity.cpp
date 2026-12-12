@@ -77,10 +77,14 @@ std::vector<float> clToTorch(const std::vector<float>& x, int64_t C, int64_t P, 
 {
     std::vector<float> o(x.size());
 
-    for (int64_t c = 0; c < C; c++)
-        for (int64_t t = 0; t < T; t++)
-            for (int64_t p = 0; p < P; p++)
+    for (int64_t c = 0; c < C; c++) {
+        for (int64_t t = 0; t < T; t++) {
+            for (int64_t p = 0; p < P; p++) {
                 o[(c * T + t) * P + p] = x[c + C * (p + P * t)];
+            }
+        }
+    }
+
     return o;
 }
 
@@ -178,10 +182,13 @@ int main(int argc, char** argv)
             for (int h = 0; h < N_HEADS; h++) {
                 std::vector<float> o(static_cast<size_t>(net.framesOut()) * net.lanes());
 
-                for (int t = 0; t < net.framesOut(); t++)
-                    for (int l = 0; l < net.lanes(); l++)
+                for (int t = 0; t < net.framesOut(); t++) {
+                    for (int l = 0; l < net.lanes(); l++) {
                         o[static_cast<size_t>(t) * net.lanes() + l] =
                             v[(static_cast<size_t>(t) * net.lanes() + l) * N_HEADS + h];
+                    }
+                }
+
                 report(std::string("logit_") + heads[h], o, npy::load(dir + "/win/logit_" + heads[h] + ".npy"));
             }
         }
@@ -220,9 +227,12 @@ int main(int argc, char** argv)
                 }
             }
 
-            for (int t = 0; t < lo.T; t++)
-                for (size_t i = 0; i < static_cast<size_t>(sink.L) * sink.C; i++)
+            for (int t = 0; t < lo.T; t++) {
+                for (size_t i = 0; i < static_cast<size_t>(sink.L) * sink.C; i++) {
                     sink.buf[static_cast<size_t>(t) * sink.L * sink.C + i] /= std::max(wsum[t], 1e-6f);
+                }
+            }
+
             report("run_hidden", sink.buf, npy::load(dir + "/run/hidden.npy"), std::max(g_tol, 5e-3));
 
             const auto notes = tr.notes(maps);

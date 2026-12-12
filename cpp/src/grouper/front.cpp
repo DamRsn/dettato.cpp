@@ -108,8 +108,9 @@ void GroupFront::pcen(float* X, int C, int T, int F) const
 {
     // the model's constants as float32 (torch casts the Python floats to the tensor's dtype)
     const float eps = static_cast<float>(mEps), alpha = static_cast<float>(mAlpha), delta = static_cast<float>(mDelta);
-    const float dr =
-        static_cast<float>(std::sqrt(static_cast<double>(static_cast<float>(mDelta)))); // delta ** r, r = 0.5
+
+    // delta ** r, r = 0.5
+    const float dr = static_cast<float>(std::sqrt(static_cast<double>(static_cast<float>(mDelta))));
     const double s = mS, a = 1.0 - mS;
     const double aK = s * std::pow(a, mK); // weight of the tap that leaves the window
     std::vector<float> E(T);

@@ -646,11 +646,15 @@ int main(int argc, char** argv)
                 const int Tq = net.frames(Tf), PL = net.lanes();
                 std::vector<float> rt(in.R.size());
 
-                for (int c = 0; c < 4; c++)
-                    for (int t = 0; t < Tq; t++)
-                        for (int p = 0; p < PL; p++)
+                for (int c = 0; c < 4; c++) {
+                    for (int t = 0; t < Tq; t++) {
+                        for (int p = 0; p < PL; p++) {
                             rt[(static_cast<size_t>(c) * Tq + t) * PL + p] =
                                 in.R[(static_cast<size_t>(t) * PL + p) * 4 + c];
+                        }
+                    }
+                }
+
                 report("rasters", rt, npy::load(wd + "/rasters.npy"), g_tol);
             }
 

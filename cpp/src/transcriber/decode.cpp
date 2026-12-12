@@ -153,6 +153,7 @@ std::vector<DecodedNote> decodeVoice(
     std::sort(notes.begin(), notes.end(), [](const DecodedNote& a, const DecodedNote& b) {
         return std::tie(a.onset, a.offset, a.pitch) < std::tie(b.onset, b.offset, b.pitch);
     });
+
     return notes;
 }
 
