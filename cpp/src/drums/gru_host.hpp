@@ -20,6 +20,7 @@ class DrumGru
 {
 public:
     DrumGru() = default;
+
     /** From the converter's <name>.hh.w (2, 3H, H) and <name>.hh.b (2, 3H). */
     DrumGru(const ModelFile& mf, const std::string& name);
 

@@ -38,6 +38,7 @@ size_t Backend::deviceCount()
         if (LoadLibraryW(L"vulkan-1.dll") == nullptr) {
             return 0; // no Vulkan loader: the first Vulkan call would fault (see the header)
         }
+
         // Implicit Vulkan layers, which screen recorders and overlays install system-wide, can crash the driver when
         // ggml creates its device (found by muscriptor.cpp): keep them out of the instance created here. The loader
         // reads the variable in vkCreateInstance only; a value that is already set is left alone.
@@ -46,6 +47,7 @@ size_t Backend::deviceCount()
             GetEnvironmentVariableW(layers, nullptr, 0) == 0 && SetEnvironmentVariableW(layers, L"~implicit~") != 0;
 #endif
         size_t n = 0;
+
         try {
             n = ggml_backend_dev_count();
         } catch (...) {
@@ -82,6 +84,7 @@ Backend::Backend(const std::string& device, int n_threads)
                 }
             }
         }
+
         DTT_CHECK(dev != nullptr || device == "auto", "no GPU device");
     } else {
         DTT_CHECK(device == "cpu", "unknown device '%s' (cpu, gpu, auto or an index)", device.c_str());
@@ -119,9 +122,11 @@ void Backend::compute(ggml_cgraph* graph) const
 {
     throwIfCancelled();
     const ggml_status st = ggml_backend_graph_compute(mBackend, graph);
+
     if (st == GGML_STATUS_ABORTED) {
         throw Cancelled();
     }
+
     DTT_CHECK(st == GGML_STATUS_SUCCESS, "graph compute failed (status %d)", static_cast<int>(st));
 }
 
@@ -129,6 +134,7 @@ std::string Backend::firstUnsupportedOp(ggml_cgraph* graph) const
 {
     for (int i = 0; i < ggml_graph_n_nodes(graph); i++) {
         ggml_tensor* t = ggml_graph_node(graph, i);
+
         if (!ggml_backend_supports_op(mBackend, t)) {
             // the op, then each tensor's type and shape (ne, fastest first), marked when it is not contiguous
             auto desc = [](const ggml_tensor* x) {
@@ -140,13 +146,17 @@ std::string Backend::firstUnsupportedOp(ggml_cgraph* graph) const
                               static_cast<long long>(x->ne[3]),
                               ggml_is_contiguous(x) ? "" : " non-contiguous");
             };
+
             std::string s = std::string(ggml_op_desc(t)) + " " + t->name + ": " + desc(t);
+
             for (int j = 0; j < GGML_MAX_SRC && t->src[j] != nullptr; j++) {
                 s += std::string(j == 0 ? " <- " : ", ") + desc(t->src[j]);
             }
+
             return s;
         }
     }
+
     return {};
 }
 
@@ -160,12 +170,14 @@ bool Backend::matmulBroadcastsDim3() const
         mBcast3 = ggml_backend_supports_op(mBackend, ggml_mul_mat(ctx, a, b)) ? 1 : 0;
         ggml_free(ctx);
     }
+
     return mBcast3 == 1;
 }
 
 std::string Backend::listDevices()
 {
     std::string s;
+
     for (size_t i = 0; i < deviceCount(); i++) {
         ggml_backend_dev_t d = ggml_backend_dev_get(i);
         size_t free = 0, total = 0;
@@ -173,6 +185,7 @@ std::string Backend::listDevices()
         s += format(
             "%2zu  %-10s %-40s %6.2f GB\n", i, ggml_backend_dev_name(d), ggml_backend_dev_description(d), total / 1e9);
     }
+
     return s;
 }
 

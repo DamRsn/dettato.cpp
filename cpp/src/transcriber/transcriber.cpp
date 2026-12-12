@@ -40,9 +40,11 @@ Transcriber::Layout Transcriber::layout(size_t n, double hop_frac) const
     lo.T = static_cast<int>(std::ceil(static_cast<double>(n) / SR / mHop));
     const long step = std::max(1L, static_cast<long>(std::nearbyint(lo.W * hop_frac)));
     lo.pad = lo.W / 2;
+
     for (long s = 0; s < static_cast<long>(n) + lo.pad; s += step) {
         lo.starts.push_back(s);
     }
+
     lo.g_pad = static_cast<int>(std::nearbyint(static_cast<double>(lo.pad) / SR / mHop));
     return lo;
 }
@@ -57,9 +59,11 @@ std::vector<float> Transcriber::taper(int Fw) const
     // np.hanning(M) = 0.5 - 0.5 cos(2 pi n / (M - 1)), in float64, then the ends dropped and cast to float32
     const int M = Fw + 2;
     std::vector<float> w(Fw);
+
     for (int i = 0; i < Fw; i++) {
         w[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * (i + 1) / (M - 1)));
     }
+
     return w;
 }
 
@@ -93,23 +97,31 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     Maps maps;
     maps.T = lo.T;
     maps.L = L;
+
     for (auto& m: maps.m) {
         m.assign(static_cast<size_t>(lo.T) * L, 0.0f);
     }
+
     std::vector<float> wsum(lo.T, 0.0f);
+
     // the second average, over the windows whose start is a multiple of sub_step samples
     std::vector<float> sub_wsum;
+
     if (o.sub_maps != nullptr) {
         DTT_CHECK(o.sub_step > 0, "sub_maps needs sub_step");
         o.sub_maps->T = lo.T;
         o.sub_maps->L = L;
+
         for (auto& m: o.sub_maps->m) {
             m.assign(static_cast<size_t>(lo.T) * L, 0.0f);
         }
+
         sub_wsum.assign(lo.T, 0.0f);
     }
+
     // the windows to run, in order (all of them unless o.only selects some)
     std::vector<long> starts;
+
     for (size_t i = 0; i < lo.starts.size(); i++) {
         if (o.only == nullptr || (i < o.only->size() && (*o.only)[i])) {
             starts.push_back(lo.starts[i]);
@@ -125,6 +137,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     auto normalise = [&](int t0, int t1) {
         for (int t = t0; t < t1; t++) {
             const float ws = std::max(wsum[t], 1e-6f);
+
             for (auto& m: maps.m) {
                 for (int l = 0; l < L; l++) {
                     m[static_cast<size_t>(t) * L + l] /= ws;
@@ -140,6 +153,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     struct Outputs {
         std::vector<float> logits, hidden, stem;
     };
+
     std::vector<float> xins[2];
     Outputs s;
     auto first = [&](size_t batch) { return batch * B; };
@@ -149,70 +163,91 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
         const int nb = count(batch);
         xin.resize(win_in * B);
         std::vector<std::thread> pool;
+
         for (int k = 0; k < B; k++) {
             pool.emplace_back([&, k] {
                 std::vector<float> xw(W, 0.0f); // a short last batch keeps silent windows
+
                 if (k < nb) {
                     // x_all = [pad zeros, audio, pad + W zeros]; the window is x_all[s0 : s0 + W]
                     const long s0 = starts[bi + k];
+
                     for (size_t i = 0; i < W; i++) {
                         const long j = s0 + static_cast<long>(i) - lo.pad;
                         xw[i] = (j >= 0 && j < static_cast<long>(n)) ? audio[j] : 0.0f;
                     }
                 }
+
                 mHcqt.compute(xw.data(), W, xin.data() + win_in * k);
             });
         }
+
         for (auto& t: pool) {
             t.join();
         }
     };
+
     auto consume = [&](size_t batch) {
         const size_t bi = first(batch);
         const int nb = count(batch);
+
         for (int k = 0; k < nb; k++) {
             const int g0 = frameOffset(starts[bi + k], lo.g_pad);
             const bool sub = o.sub_maps != nullptr && starts[bi + k] % o.sub_step == 0;
             const int a = std::max(0, g0), b = std::min(lo.T, g0 + Fw);
+
             if (b <= a) {
                 continue;
             }
+
             const float* lg = s.logits.data() + static_cast<size_t>(k) * H * L * Fw;
+
             for (int t = a; t < b; t++) {
                 const int f = t - g0;
                 const float wt = w[f];
+
                 for (int l = 0; l < L; l++) {
                     const float* z = lg + (static_cast<size_t>(f) * L + l) * H;
+
                     for (int h = 0; h < N_HEADS; h++) {
                         const float pr = 1.0f / (1.0f + std::exp(-z[h]));
                         maps.m[h][static_cast<size_t>(t) * L + l] += pr * wt;
+
                         if (sub) {
                             o.sub_maps->m[h][static_cast<size_t>(t) * L + l] += pr * wt;
                         }
                     }
                 }
+
                 wsum[t] += wt;
+
                 if (sub) {
                     sub_wsum[t] += wt;
                 }
             }
+
             if (sink != nullptr) {
                 const size_t per = static_cast<size_t>(C) * L * Fw;
+
                 for (int tap: {TapSink::HIDDEN, TapSink::STEM}) {
                     if (!(tap == TapSink::HIDDEN ? want_h : want_s)) {
                         continue;
                     }
+
                     const std::vector<float>& tapped = tap == TapSink::HIDDEN ? s.hidden : s.stem;
                     sink->window(tap, g0, a, b, w.data() + (a - g0), tapped.data() + per * k, C, L, Fw);
                 }
             }
         }
+
         // frames before the next window's first frame are final: normalise them and tell the sink
         const int final_to = bi + B < nwin ? std::clamp(frameOffset(starts[bi + B], lo.g_pad), finalized, lo.T) : lo.T;
         normalise(finalized, final_to);
+
         if (sink != nullptr && final_to > finalized) {
             sink->framesFinal(finalized, final_to, maps, wsum);
         }
+
         finalized = final_to;
     };
 
@@ -227,31 +262,42 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
             }
         }
     };
+
     if (nbatch > 0) {
         prep = std::async(std::launch::async, prepare, 0, std::ref(xins[0]));
     }
+
     try {
         for (size_t k = 0; k < nbatch; k++) {
             prep.get();
+
             if (k + 1 < nbatch) {
                 prep = std::async(std::launch::async, prepare, k + 1, std::ref(xins[(k + 1) % 2]));
             }
+
             mNet->run(xins[k % 2].data());
+
             if (cons.valid()) {
                 cons.get(); // batch k-1 accumulated: the outputs are free to overwrite
             }
+
             mNet->logits(s.logits);
+
             if (want_h) {
                 mNet->hidden(s.hidden);
             }
+
             if (want_s) {
                 mNet->stem(s.stem);
             }
+
             cons = std::async(std::launch::async, consume, k);
+
             if (progress && !progress(static_cast<float>(std::min(first(k) + B, nwin)) / static_cast<float>(nwin))) {
                 throw Cancelled();
             }
         }
+
         if (cons.valid()) {
             cons.get();
         }
@@ -259,15 +305,19 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
         drain();
         throw;
     }
+
     if (finalized < lo.T) {
         normalise(finalized, lo.T);
+
         if (sink != nullptr) {
             sink->framesFinal(finalized, lo.T, maps, wsum);
         }
     }
+
     if (o.sub_maps != nullptr) {
         for (int t = 0; t < lo.T; t++) {
             const float ws = std::max(sub_wsum[t], 1e-6f);
+
             for (auto& m: o.sub_maps->m) {
                 for (int l = 0; l < L; l++) {
                     m[static_cast<size_t>(t) * L + l] /= ws;
@@ -275,6 +325,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
             }
         }
     }
+
     return maps;
 }
 
@@ -286,18 +337,22 @@ std::vector<TranscribedNote> Transcriber::notes(const Maps& maps) const
         Head on, fr, off;
         float th;
     };
+
     for (const Voice v: {Voice {1, ONSET, FRAME, OFFSET, mParams.on_th}, Voice {2, ONSET2, FRAME2, OFFSET2, mV2Th}}) {
         if (v.th < 0.0f) {
             continue;
         }
+
         DecodeParams p = mParams;
         p.on_th = v.th;
+
         for (const DecodedNote& d: decodeVoice(maps[v.on], maps[v.fr], maps[v.off], maps.T, maps.L, mHop, p)) {
             const int t = static_cast<int>(
                 std::min(std::max(std::nearbyint(d.onset / mHop), 0.0), static_cast<double>(maps.T - 1)));
             rows.push_back({d.onset, d.offset, d.pitch, maps.at(v.on, t, d.pitch - 21), v.slot});
         }
     }
+
     std::stable_sort(rows.begin(), rows.end(), [](const TranscribedNote& a, const TranscribedNote& b) {
         return std::tie(a.onset, a.offset, a.pitch) < std::tie(b.onset, b.offset, b.pitch);
     });

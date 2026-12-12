@@ -67,6 +67,7 @@ public:
 
     /** Sizes every input for B windows of N notes and Tf 10 ms frames (zeroed). */
     void resize(Inputs& in, int B, int N, int Tf, const GroupFront& fr) const;
+
     /**
      * Fills window slot b from one window: its nr note rows (nr, 12) and dequantised taps (nr, nTaps, tapDim) (rows
      * nr..N become collate's padding: zeros, pitch 60, masked), its front end X (channels, Tf, bins) (copied unless it
@@ -85,8 +86,10 @@ public:
 
     /** Runs the batch. */
     void run(const Inputs& in);
+
     /** Frees the graph and its compute buffer; the next run() builds them again. */
     void release();
+
     /** After run(): ne [outDim, N, B] (inst logits, raw emb, keep) and ne [d, N, B] (the ln_out output "h"). */
     void heads(std::vector<float>& out) const;
     void hidden(std::vector<float>& out) const;

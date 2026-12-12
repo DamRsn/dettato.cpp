@@ -52,32 +52,43 @@ std::vector<float> testSignal(double rate, int reps = 1)
         int pitch;
         double t0, t1;
     };
+
     const Tone tones[] = {{60, 0.5, 1.9}, {64, 2.0, 3.4}, {67, 3.5, 4.9}, {72, 5.0, 6.5}};
     std::vector<float> x(static_cast<size_t>(8.0 * rate), 0.0f);
+
     for (const Tone& t: tones) {
         const double f0 = 440.0 * std::pow(2.0, (t.pitch - 69) / 12.0);
+
         for (size_t i = static_cast<size_t>(t.t0 * rate); i < static_cast<size_t>(t.t1 * rate); i++) {
             const double s = static_cast<double>(i) / rate - t.t0;
             double v = 0;
+
             for (int h = 1; h <= 8; h++) {
                 v += std::sin(2.0 * std::numbers::pi * f0 * h * s) / h * std::exp(-s * (1.5 + 0.6 * h));
             }
+
             x[i] += static_cast<float>(0.25 * v * std::min(1.0, s / 0.003));
         }
     }
+
     std::mt19937 rng(3);
     std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+
     for (double t0 = 6.75; t0 < 7.9; t0 += 0.25) { // short noise bursts: something for the drum model
         const size_t a = static_cast<size_t>(t0 * rate), n = static_cast<size_t>(0.08 * rate);
+
         for (size_t i = 0; i < n && a + i < x.size(); i++) {
             x[a + i] += 0.4f * u(rng) * static_cast<float>(std::exp(-static_cast<double>(i) / (0.012 * rate)));
         }
     }
+
     std::vector<float> y;
     y.reserve(x.size() * static_cast<size_t>(reps));
+
     for (int r = 0; r < reps; r++) {
         y.insert(y.end(), x.begin(), x.end());
     }
+
     return y;
 }
 
@@ -92,6 +103,7 @@ bool hasNote(const dtt::Transcription& r, int pitch, double onset)
 TEST_CASE("describe() names every error", "[pure][api]")
 {
     using E = dtt::Error;
+
     for (E e: {E::FileNotFound,
                E::InvalidCheckpoint,
                E::UnsupportedCheckpointVersion,
@@ -151,6 +163,7 @@ TEST_CASE("the log callback gets the time of every stage at Debug, and none of t
     if (testModel() == nullptr) {
         SKIP("DETTATO_TEST_MODEL is not set");
     }
+
     dtt::Pipeline& p = cpuPipeline();
     const auto x = testSignal(16000.0);
 
@@ -163,6 +176,7 @@ TEST_CASE("the log callback gets the time of every stage at Debug, and none of t
             own.emplace_back(text);
         }
     };
+
     const auto has = [&](const char* what) {
         return std::any_of(
             own.begin(), own.end(), [&](const std::string& line) { return line.find(what) != std::string::npos; });
@@ -187,6 +201,7 @@ TEST_CASE("a tone sequence comes out as its notes", "[model]")
     if (testModel() == nullptr) {
         SKIP("DETTATO_TEST_MODEL is not set");
     }
+
     dtt::Pipeline& p = cpuPipeline();
     CHECK(p.device().backend == "CPU");
     const auto x = testSignal(44100.0);
@@ -195,10 +210,12 @@ TEST_CASE("a tone sequence comes out as its notes", "[model]")
     dtt::TranscribeOptions o;
     o.on_progress = [&](const dtt::Progress& pr) {
         overall.push_back(pr.overall);
+
         if (pr.stage == dtt::Stage::Grouping) {
             grouping.push_back(pr.stage_fraction);
         }
     };
+
     const auto r = p.transcribe(x, 44100.0, o);
     REQUIRE(r.has_value());
     CHECK(r->seconds == 8.0);
@@ -207,6 +224,7 @@ TEST_CASE("a tone sequence comes out as its notes", "[model]")
     CHECK(hasNote(*r, 67, 3.5));
     CHECK(hasNote(*r, 72, 5.0));
     CHECK(std::abs(r->tuning_cents) < 5.0);
+
     for (const dtt::Note& n: r->notes) {
         REQUIRE(n.track >= 0);
         REQUIRE(static_cast<size_t>(n.track) < r->tracks.size());
@@ -214,11 +232,13 @@ TEST_CASE("a tone sequence comes out as its notes", "[model]")
         CHECK(n.velocity >= 1);
         CHECK(n.velocity <= 127);
     }
+
     CHECK(std::is_sorted(
         r->notes.begin(), r->notes.end(), [](const dtt::Note& a, const dtt::Note& b) { return a.onset < b.onset; }));
     REQUIRE(!overall.empty());
     CHECK(std::is_sorted(overall.begin(), overall.end()));
     CHECK(overall.back() <= 1.0f);
+
     // the grouper reports its progress too, after each batch of windows, not only when its stage starts
     CHECK(grouping.size() >= 2);
     CHECK(std::is_sorted(grouping.begin(), grouping.end()));
@@ -237,6 +257,7 @@ TEST_CASE("transcribe() checks its arguments and can be cancelled", "[model]")
     if (testModel() == nullptr) {
         SKIP("DETTATO_TEST_MODEL is not set");
     }
+
     dtt::Pipeline& p = cpuPipeline();
     const std::vector<float> x(8000 * 4, 0.0f);
     CHECK(p.transcribe(x, 8000.0).error() == dtt::Error::InvalidArgument);
@@ -253,6 +274,7 @@ TEST_CASE("transcribe() checks its arguments and can be cancelled", "[model]")
             asked = std::chrono::steady_clock::now();
         }
     };
+
     o.should_cancel = [&] { return asked.has_value(); };
     const auto x40 = testSignal(16000.0, 5);
     const auto mid = p.transcribe(x40, 16000.0, o);
@@ -269,6 +291,7 @@ TEST_CASE("transcribe() checks its arguments and can be cancelled", "[model]")
             asked = std::chrono::steady_clock::now();
         }
     };
+
     const auto late = p.transcribe(testSignal(16000.0), 16000.0, o);
     REQUIRE(asked.has_value());
     const double waited_late = std::chrono::duration<double>(std::chrono::steady_clock::now() - *asked).count();
@@ -296,11 +319,13 @@ namespace
 std::vector<const dtt::Note*> pitched(const dtt::Transcription& r)
 {
     std::vector<const dtt::Note*> v;
+
     for (const dtt::Note& n: r.notes) {
         if (!r.tracks[n.track].is_drum) {
             v.push_back(&n);
         }
     }
+
     return v;
 }
 
@@ -309,11 +334,13 @@ size_t matched(const dtt::Transcription& a, const dtt::Transcription& b)
 {
     size_t m = 0;
     const auto pb = pitched(b);
+
     for (const dtt::Note* n: pitched(a)) {
         m += std::any_of(pb.begin(), pb.end(), [&](const dtt::Note* q) {
             return q->pitch == n->pitch && std::abs(q->onset - n->onset) < 0.02;
         });
     }
+
     return m;
 }
 
@@ -328,10 +355,13 @@ TEST_CASE("the first GPU gives the CPU's notes", "[model][gpu]")
     if (testModel() == nullptr) {
         SKIP("DETTATO_TEST_MODEL is not set");
     }
+
     const auto devs = dtt::availableDevices();
+
     if (devs.size() < 2) {
         SKIP("no GPU device");
     }
+
     std::printf("GPU: %s (%s), %.1f GB\n", devs[0].name.c_str(), devs[0].backend.c_str(), devs[0].memory_total / 1e9);
     dtt::LoadOptions o;
     o.device = 0;
@@ -339,11 +369,13 @@ TEST_CASE("the first GPU gives the CPU's notes", "[model][gpu]")
     o.error_detail = &why;
     auto g = dtt::Pipeline::load(testModel(), o);
     INFO("load on " << devs[0].name << ": " << why);
+
     if (!g && devs[0].name.find("Paravirtual") != std::string::npos) {
         // GitHub's macOS runners: Apple's paravirtual GPU has no simdgroup operations, and ggml-metal runs no matmul
         // without them, so nothing can be tested on it
         SKIP("Apple paravirtual GPU (ggml-metal runs no matmul on it): " + why);
     }
+
     REQUIRE(g.has_value());
 
     const auto x = testSignal(44100.0, 5); // 40 s: the transcriber and the grouper run batches of several windows
@@ -389,12 +421,14 @@ TEST_CASE("the first GPU gives the CPU's notes", "[model][gpu]")
             asked = std::chrono::steady_clock::now();
         }
     };
+
     oc.should_cancel = [&] { return asked.has_value(); };
     const auto cancelled = g->transcribe(x, 44100.0, oc);
     REQUIRE(asked.has_value());
     const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - *asked).count();
     std::printf("GPU cancel: returned %.2f s after should_cancel turned true behind the transcriber\n", waited);
     CHECK(cancelled.error() == dtt::Error::Cancelled);
+
     // a cancel waits for the network call in flight on each thread (the grouper's and the drum model's): a fraction of
     // a second on a desktop GPU, seconds on a slow or busy one (3.9 s seen on an Apple Silicon Mac running other jobs)
     CHECK(waited < 10.0);
@@ -408,6 +442,7 @@ TEST_CASE("Auto loads on a GPU that runs everything, else on the CPU", "[model]"
     if (testModel() == nullptr) {
         SKIP("DETTATO_TEST_MODEL is not set");
     }
+
     dtt::LoadOptions o;
     o.n_threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
     std::string why;
@@ -421,12 +456,15 @@ TEST_CASE("Auto loads on a GPU that runs everything, else on the CPU", "[model]"
                 why.empty() ? "" : "; ",
                 why.c_str());
     const auto devs = dtt::availableDevices();
+
     if (p->device().backend == "CPU" && devs.size() > 1) {
         CHECK(!why.empty()); // it says why the GPU was passed over
     }
+
     for (const dtt::Device& d: devs) {
         CHECK(d.backend != "MTL"); // reported as "Metal"
     }
+
     const auto r = p->transcribe(testSignal(16000.0), 16000.0);
     REQUIRE(r.has_value());
     CHECK(hasNote(*r, 60, 0.5));

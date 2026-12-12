@@ -13,6 +13,7 @@ namespace dtt
 Audio readWav(const std::string& path)
 {
     std::ifstream f(path, std::ios::binary);
+
     if (!f.good()) {
         throw std::runtime_error("cannot open " + path);
     }
@@ -28,13 +29,16 @@ Audio readWav(const std::string& path)
     // the chunks: the format and where the samples are
     uint32_t fmt = 0, ch = 0, rate = 0, bits = 0;
     size_t data = 0, data_len = 0;
+
     for (size_t o = 12; o + 8 <= d.size();) {
         const uint32_t len = u32(o + 4);
+
         if (std::memcmp(d.data() + o, "fmt ", 4) == 0) {
             fmt = u16(o + 8);
             ch = u16(o + 10);
             rate = u32(o + 12);
             bits = u16(o + 22);
+
             if (fmt == 0xfffe && len >= 26) {
                 fmt = u16(o + 8 + 24); // WAVE_FORMAT_EXTENSIBLE: the subformat's first two bytes
             }
@@ -42,6 +46,7 @@ Audio readWav(const std::string& path)
             data = o + 8;
             data_len = std::min<size_t>(len, d.size() - data);
         }
+
         o += 8 + len + (len & 1);
     }
 
@@ -51,6 +56,7 @@ Audio readWav(const std::string& path)
 
     const bool pcm = fmt == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32);
     const bool ieee = fmt == 3 && (bits == 32 || bits == 64);
+
     if (!pcm && !ieee) {
         throw std::runtime_error(path + ": unsupported WAV encoding (format " + std::to_string(fmt) + ", "
                                  + std::to_string(bits) + " bits)");
@@ -61,11 +67,14 @@ Audio readWav(const std::string& path)
     Audio a;
     a.rate = rate;
     a.samples.assign(frames, 0.0f);
+
     for (size_t i = 0; i < frames; i++) {
         double acc = 0;
+
         for (uint32_t c = 0; c < ch; c++) {
             const unsigned char* p = d.data() + data + (i * ch + c) * bps;
             double v;
+
             if (fmt == 3) {
                 if (bits == 32) {
                     float x;
@@ -82,17 +91,21 @@ Audio readWav(const std::string& path)
                 v = static_cast<int16_t>(p[0] | (p[1] << 8)) / 32768.0;
             } else if (bits == 24) {
                 int32_t x = p[0] | (p[1] << 8) | (p[2] << 16);
+
                 if (x & 0x800000) {
                     x |= ~0xffffff;
                 }
+
                 v = x / 8388608.0;
             } else {
                 int32_t x;
                 std::memcpy(&x, p, 4);
                 v = x / 2147483648.0;
             }
+
             acc += v;
         }
+
         a.samples[i] = static_cast<float>(acc / ch);
     }
 

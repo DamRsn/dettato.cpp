@@ -31,12 +31,15 @@ ModelFile::ModelFile(const std::string& path, ggml_backend_t backend)
     DTT_CHECK(f != nullptr, "cannot open %s", path.c_str());
     const size_t data0 = gguf_get_data_offset(mGguf);
     std::vector<uint8_t> tmp;
+
     for (int64_t i = 0; i < gguf_get_n_tensors(mGguf); i++) {
         const char* name = gguf_get_tensor_name(mGguf, i);
         ggml_tensor* t = ggml_get_tensor(mCtx, name);
         DTT_CHECK(t != nullptr, "tensor %s missing from context", name);
+
         const size_t n = ggml_nbytes(t);
         tmp.resize(n);
+
 #if defined(_WIN32)
         DTT_CHECK(_fseeki64(f.get(), static_cast<long long>(data0 + gguf_get_tensor_offset(mGguf, i)), SEEK_SET) == 0,
                   "seek failed");
@@ -46,6 +49,7 @@ ModelFile::ModelFile(const std::string& path, ggml_backend_t backend)
 #endif
         DTT_CHECK(std::fread(tmp.data(), 1, n, f.get()) == n, "short read for %s", name);
         ggml_backend_tensor_set(t, tmp.data(), 0, n);
+
         mTensors.emplace(name, t);
         mBytes += n;
     }
@@ -56,9 +60,11 @@ ModelFile::~ModelFile()
     if (mBuffer != nullptr) {
         ggml_backend_buffer_free(mBuffer);
     }
+
     if (mCtx != nullptr) {
         ggml_free(mCtx);
     }
+
     if (mGguf != nullptr) {
         gguf_free(mGguf);
     }
@@ -82,6 +88,7 @@ std::vector<float> ModelFile::hostF32(const std::string& name) const
     ggml_tensor* t = tensor(name);
     const int64_t n = ggml_nelements(t);
     std::vector<float> out(static_cast<size_t>(n));
+
     if (t->type == GGML_TYPE_F32) {
         ggml_backend_tensor_get(t, out.data(), 0, ggml_nbytes(t));
     } else {
@@ -90,6 +97,7 @@ std::vector<float> ModelFile::hostF32(const std::string& name) const
         ggml_backend_tensor_get(t, h.data(), 0, ggml_nbytes(t));
         ggml_fp16_to_fp32_row(h.data(), out.data(), n);
     }
+
     return out;
 }
 

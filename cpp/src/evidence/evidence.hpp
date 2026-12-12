@@ -68,11 +68,13 @@ public:
     struct Timing {
         double evidence_s = 0, net_s = 0, post_s = 0;
     };
+
     const Timing& lastTiming() const { return mTiming; }
 
 private:
     std::unique_ptr<ev::RepairerNet> mNet;
     float mOnTh, mV2Th, mFrTh, mOffTh;
+
     // stored as float32; no float32 lies between 0.4 / 0.6 and their float32 roundings, so P >= th decides as in Python
     float mKeepTh, mInsertTh;
     mutable int mLastMisses = 0;

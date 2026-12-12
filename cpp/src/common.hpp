@@ -32,9 +32,11 @@ inline std::string
     const int n = std::vsnprintf(nullptr, 0, fmt, ap);
     va_end(ap);
     std::string s(n > 0 ? static_cast<size_t>(n) : 0, '\0');
+
     if (n > 0) {
         std::vsnprintf(s.data(), s.size() + 1, fmt, ap2);
     }
+
     va_end(ap2);
     return s;
 }

@@ -77,6 +77,7 @@ private:
         embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b, DrumTiming* tm) const;
     std::vector<float>
         embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path, DrumTiming* tm) const;
+
     /** trunk + heads: h (N, W), z (N, K), v (N, K). */
     void trunk(Exec& ex,
                const Net& w,
@@ -89,6 +90,7 @@ private:
     ggml_tensor* cqConv(struct ggml_context* ctx, const Expert& w, int i, struct ggml_tensor* x) const;
     ggml_tensor* cqProj(struct ggml_context* ctx, const Expert& w, struct ggml_tensor* z3) const;
     std::vector<float> cqChunked(Exec& ex, const Expert& w, const float* cqin, int T) const;
+
     /** One expert: (logits) drum (N, K), timpani (N, KT), velocity (N, K), base (N, K); returns the router logit. */
     float expert(Exec& ex,
                  const Expert& w,
@@ -103,6 +105,7 @@ private:
     const Backend& mBe;
     int mK = 0, mKT = 0, mW = 0, mNMel = 160, mNCq = 120, mChunk = 8000, mMargin = 200, mKitLongAbove = 9000;
     int mAttnHeads = 2, mExHeads = 4, mTbPad = 7, mTbDil = 1;
+
     // GPU: 80 s windows above 2 min (a 4-min song: 3 windows, ~0.26 GB of compute buffer instead of ~0.69 GB). CPU
     // (host memory, and the windows cost 2-3x the branch's convolutions): 4-min windows above 6 min (up to ~1 GB).
     int mCqChunk = 4000;

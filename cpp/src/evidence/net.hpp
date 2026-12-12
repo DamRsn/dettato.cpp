@@ -70,6 +70,7 @@ public:
         size_t compute_bytes_max = 0;
         int nodes_max = 0;
     };
+
     const Stats& stats() const { return mStats; }
     void resetStats() { mStats = Stats {}; }
 
@@ -88,6 +89,7 @@ private:
     std::unique_ptr<Graph> mG;
     int mQChunk = Q_CHUNK;
     Stats mStats;
+
     // host input buffers
     std::vector<float> mInEmb, mInCf, mInEv, mInC, mInS, mInMask;
 };

@@ -35,6 +35,7 @@ struct WindowSpan {
     double t0;
     int lo, hi;
 };
+
 /** The windows edits() runs the model on (non-empty, at most max_win notes). */
 std::vector<WindowSpan> windowSpans(const std::vector<InNote>& k, int max_win);
 
@@ -44,6 +45,7 @@ struct Edits {
     std::vector<std::array<double, 4>> ins; // onset, end, pitch, score
     explicit Edits(size_t n);
 };
+
 /** Adds one window's candidates (as edits() does). */
 void addEdits(const WindowSpan& w, const std::vector<Cand>& c, Edits& e);
 
@@ -53,8 +55,10 @@ std::vector<RepairedNote>
 
 /** SLEEF's expf (u10, the AVX2 + FMA build torch uses for Vectorized<float>::exp), in scalar code. */
 float sleefExpF(float d);
+
 /** torch.softmax over a float32 row on the CPU: max, SLEEF exp(x - max), the 8-lane AVX2 sum, times 1 / sum. */
 void softmaxRow(const float* x, int n, float* out);
+
 /** model.py _box_argmax: argmax of the zero-padded box sum of half-width h (summed in order, float32);
  *  first maximum. */
 int boxArgmax(const float* p, int n, int h);

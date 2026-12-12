@@ -47,6 +47,7 @@ class TapSink
 public:
     virtual ~TapSink() = default;
     virtual void window(int tap, int g0, int a, int b, const float* w, const float* data, int C, int L, int Fw) = 0;
+
     /**
      * Song frames [t0, t1) are final: no later window touches them, and maps rows t < t1 hold their final (normalised)
      * values. Called after each batch, in order, ending with t1 = maps.T. wsum[t] (t < t1) is the Hann weight sum.
@@ -85,8 +86,10 @@ public:
         long pad = 0;
         int g_pad = 0;
     };
+
     Layout layout(size_t n, double hop_frac) const;
     int frameOffset(long s0, int g_pad) const;
+
     /** The Hann taper over a window's frames (np.hanning(Fw + 2)[1:-1], float32). */
     std::vector<float> taper(int Fw) const;
 
@@ -105,14 +108,17 @@ public:
         double hop_frac = 0.25;
         TapSink* sink = nullptr;
         unsigned tap_mask = 0;
+
         /** Also average, into *sub_maps, only the windows whose start is a multiple of sub_step samples: with a hop of
          *  0.25 and sub_step 64000 these are exactly the windows a hop-0.5 pass would run. */
         Maps* sub_maps = nullptr;
         long sub_step = 0;
+
         /** Run only the windows i of layout(n, hop_frac) with (*only)[i] != 0 (the others contribute nothing). */
         const std::vector<char>* only = nullptr;
         std::function<bool(float)> progress;
     };
+
     Maps run(const float* audio, size_t n, const RunOptions& o);
 
     Maps run(
@@ -141,12 +147,14 @@ public:
         : mSinks(std::move(sinks))
     {
     }
+
     void window(int tap, int g0, int a, int b, const float* w, const float* data, int C, int L, int Fw) override
     {
         for (TapSink* s: mSinks) {
             s->window(tap, g0, a, b, w, data, C, L, Fw);
         }
     }
+
     void framesFinal(int t0, int t1, const Maps& maps, const std::vector<float>& wsum) override
     {
         for (TapSink* s: mSinks) {

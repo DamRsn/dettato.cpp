@@ -97,6 +97,7 @@ public:
 
     /** H[t, l], normalised; nullptr where not kept. */
     const float* hidden(int t, int l) const;
+
     /** cs[t, l] = float32(sum_{t' < t} H[t', l]) as torch.cumsum gives it; nullptr where not kept. */
     const float* prefix(int t, int l) const;
 
@@ -110,6 +111,7 @@ public:
         double accum_s = 0; // time spent in window()
         double final_s = 0; // time spent in framesFinal()
     };
+
     Stats stats() const;
 
 private:
@@ -117,6 +119,7 @@ private:
         std::vector<int> h_t, p_t; // frames, ascending
         std::vector<uint32_t> h_i, p_i; // entries in the pool
     };
+
     void ensureRing(int upto);
     float* slot(int t) { return mRing.data() + static_cast<size_t>(t % mR) * mL * mC; }
     void computeFlags(int upto, const Maps& maps);
@@ -132,10 +135,12 @@ private:
     int mM;
     int mThreads = 1;
     int mC = 0, mL = 0, mT = -1;
+
     // ring of not-yet-final frames [mBase, mTouched)
     std::vector<float> mRing;
     int mR = 0, mBase = 0, mTouched = 0;
     size_t mRingPeak = 0;
+
     // per frame and lane, for voice 1 / 2: onset peak, offset peak, on >= th or fr >= fr_th, fr < fr_th
     std::vector<uint8_t> mFlags;
     int mFlagged = 0;

@@ -24,6 +24,7 @@ static std::string arg(int argc, char** argv, const char* key, const char* def)
             return argv[i + 1];
         }
     }
+
     return def;
 }
 
@@ -45,6 +46,7 @@ int main(int argc, char** argv)
                      argv[0]);
         return 2;
     }
+
     try {
         Backend be(arg(argc, argv, "--device", "auto"), std::stoi(arg(argc, argv, "--threads", "0")));
         const auto t_load = clk::now();
@@ -71,21 +73,26 @@ int main(int argc, char** argv)
         const size_t per = static_cast<size_t>(tr.net().inChannels()) * (W / 160) * tr.net().bins();
         std::vector<float> xin(per * B), logits, hidden;
         const size_t s0 = audio.size() > W ? (audio.size() - W) / 2 : 0;
+
         for (int rep = 0; rep < 3; rep++) {
             auto t = clk::now();
+
             for (int k = 0; k < B; k++) {
                 tr.hcqt().compute(
                     audio.data() + std::min(s0, audio.size() - std::min(audio.size(), W)), W, xin.data() + per * k);
             }
+
             const double t_h = ms(t);
             t = clk::now();
             tr.net().run(xin.data());
             const double t_n = ms(t);
             t = clk::now();
             tr.net().logits(logits);
+
             if (taps != "none") {
                 tr.net().hidden(hidden);
             }
+
             const double t_r = ms(t);
             std::printf("batch of %d windows: hcqt %.1f ms (CPU, 1 thread), network %.1f ms, "
                         "readback %.1f ms -> %.1f ms/window\n",
@@ -113,5 +120,6 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
+
     return 0;
 }

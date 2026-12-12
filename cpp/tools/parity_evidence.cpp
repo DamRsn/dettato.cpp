@@ -48,6 +48,7 @@ void check(bool ok, const char* what)
     if (!ok && !g_report) {
         g_fail++;
     }
+
     if (!ok) {
         std::printf("    ^ %s\n", what);
     }
@@ -56,15 +57,18 @@ void check(bool ok, const char* what)
 double relL2(const float* a, const double* ref, size_t n, double* max_abs = nullptr)
 {
     double num = 0, den = 0, mx = 0;
+
     for (size_t i = 0; i < n; i++) {
         const double d = a[i] - ref[i];
         num += d * d;
         den += ref[i] * ref[i];
         mx = std::max(mx, std::abs(d));
     }
+
     if (max_abs) {
         *max_abs = mx;
     }
+
     return std::sqrt(num / std::max(den, 1e-30));
 }
 
@@ -73,11 +77,13 @@ void tensor(const std::string& name, const std::vector<float>& ours, const npy::
     if (tol < 0) {
         tol = g_tol;
     }
+
     if (ours.size() != ref.size()) {
         std::printf("  %-26s SIZE MISMATCH ours %zu ref %zu\n", name.c_str(), ours.size(), ref.size());
         check(false, "size");
         return;
     }
+
     double mx;
     const double r = relL2(ours.data(), ref.data.data(), ref.size(), &mx);
     const bool ok = r <= tol;
@@ -92,8 +98,10 @@ std::string arg(int argc, char** argv, const char* key, const char* def)
             return argv[i + 1];
         }
     }
+
     return def;
 }
+
 bool flag(int argc, char** argv, const char* key)
 {
     for (int i = 1; i < argc; i++) {
@@ -101,6 +109,7 @@ bool flag(int argc, char** argv, const char* key)
             return true;
         }
     }
+
     return false;
 }
 
@@ -115,6 +124,7 @@ std::vector<TranscribedNote> refNotes(const Ref& r)
     const auto on = r.get("notes_onset"), off = r.get("notes_offset"), p = r.get("notes_pitch"),
                c = r.get("notes_conf"), s = r.get("notes_slot");
     std::vector<TranscribedNote> v(on.size());
+
     for (size_t i = 0; i < v.size(); i++) {
         v[i] = {on.data[i],
                 off.data[i],
@@ -122,6 +132,7 @@ std::vector<TranscribedNote> refNotes(const Ref& r)
                 static_cast<float>(c.data[i]),
                 static_cast<int>(s.data[i])};
     }
+
     return v;
 }
 
@@ -129,12 +140,14 @@ std::vector<InNote> refK(const Ref& r)
 {
     const auto p = r.get("k_pitch"), v = r.get("k_vel"), on = r.get("k_on"), off = r.get("k_off");
     std::vector<InNote> k(p.size());
+
     for (size_t i = 0; i < k.size(); i++) {
         k[i] = {static_cast<int>(p.data[i]),
                 static_cast<int>(v.data[i]),
                 static_cast<float>(on.data[i]),
                 static_cast<float>(off.data[i])};
     }
+
     return k;
 }
 
@@ -142,9 +155,11 @@ std::vector<WindowSpan> refWins(const Ref& r, const std::string& v)
 {
     const auto w = r.get(v + "_win");
     std::vector<WindowSpan> out(w.shape.empty() ? 0 : static_cast<size_t>(w.shape[0]));
+
     for (size_t i = 0; i < out.size(); i++) {
         out[i] = {w.data[3 * i], static_cast<int>(w.data[3 * i + 1]), static_cast<int>(w.data[3 * i + 2])};
     }
+
     return out;
 }
 
@@ -157,6 +172,7 @@ std::vector<Cand> refCands(const Ref& r,
     const auto p = r.get(v + "_cand_pitch"), on = r.get(v + "_cand_on"), off = r.get(v + "_cand_off"),
                sc = r.get(v + "_cand_score"), kd = r.get(v + "_cand_kind");
     std::vector<Cand> all(p.size());
+
     for (size_t i = 0; i < all.size(); i++) {
         all[i] = {static_cast<int>(p.data[i]),
                   static_cast<float>(on.data[i]),
@@ -164,13 +180,16 @@ std::vector<Cand> refCands(const Ref& r,
                   static_cast<float>(sc.data[i]),
                   static_cast<int>(kd.data[i])};
     }
+
     per.clear();
     size_t o = 0;
+
     for (const auto& w: wins) {
         const size_t m = static_cast<size_t>(w.hi - w.lo) * 3;
         per.emplace_back(all.begin() + o, all.begin() + o + m);
         o += m;
     }
+
     return all;
 }
 
@@ -191,6 +210,7 @@ void batch(const std::vector<InNote>& k,
     on.resize(n);
     dur.resize(n);
     evw.resize(static_cast<size_t>(n) * N_EV);
+
     for (int j = 0; j < n; j++) {
         const InNote& x = k[w.lo + j];
         pitch[j] = x.pitch;
@@ -209,18 +229,23 @@ struct CandDiff {
     size_t n = 0, kept_diff = 0, ins_diff = 0;
     double score_max = 0;
 };
+
 CandDiff diffCands(const std::vector<Cand>& a, const std::vector<Cand>& b, int n)
 {
     CandDiff d;
     d.n = a.size();
+
     for (size_t i = 0; i < a.size() && i < b.size(); i++) {
         const bool same =
             a[i].pitch == b[i].pitch && a[i].on == b[i].on && a[i].off == b[i].off && a[i].kind == b[i].kind;
+
         if (!same) {
             (static_cast<int>(i) < n ? d.kept_diff : d.ins_diff)++;
         }
+
         d.score_max = std::max(d.score_max, static_cast<double>(std::abs(a[i].score - b[i].score)));
     }
+
     return d;
 }
 
@@ -239,40 +264,51 @@ size_t compareRepaired(const std::vector<RepairedNote>& ours,
                ins = r.get(v + "_rep_inserted"), sc = r.get(v + "_rep_score");
     size_t same_order = 0;
     double d_score = 0;
+
     if (ours.size() == on.size()) {
         for (size_t i = 0; i < ours.size(); i++) {
             const bool eq = ours[i].onset == on.data[i] && ours[i].offset == off.data[i]
                             && ours[i].pitch == static_cast<int>(p.data[i]) && ours[i].inserted == (ins.data[i] != 0);
             same_order += eq;
+
             if (eq) {
                 d_score = std::max(d_score, std::abs(static_cast<double>(ours[i].score) - sc.data[i]));
             }
         }
     }
+
     std::multimap<std::pair<int, int>, size_t> idx;
+
     for (size_t i = 0; i < on.size(); i++) {
         idx.emplace(std::make_pair(static_cast<int>(p.data[i]), ins.data[i] != 0 ? 1 : 0), i);
     }
+
     std::vector<char> used(on.size(), 0), done(ours.size(), 0);
     size_t cnt[4] = {0, 0, 0, 0};
+
     // passes of increasing tolerance: exact, 1 ms both ends, 1 ms onset, 30 ms onset
     for (int pass = 0; pass < 4; pass++) {
         for (size_t q = 0; q < ours.size(); q++) {
             if (done[q]) {
                 continue;
             }
+
             const RepairedNote& n = ours[q];
             auto [a, b] = idx.equal_range({n.pitch, n.inserted ? 1 : 0});
+
             for (auto it = a; it != b; ++it) {
                 const size_t i = it->second;
+
                 if (used[i]) {
                     continue;
                 }
+
                 const double don = std::abs(n.onset - on.data[i]), doff = std::abs(n.offset - off.data[i]);
                 const bool ok = pass == 0   ? (don == 0 && doff == 0)
                                 : pass == 1 ? (don <= 1e-3 + 1e-9 && doff <= 1e-3 + 1e-9)
                                 : pass == 2 ? don <= 1e-3 + 1e-9
                                             : don < 0.03;
+
                 if (ok) {
                     used[i] = 1;
                     done[q] = 1;
@@ -282,12 +318,16 @@ size_t compareRepaired(const std::vector<RepairedNote>& ours,
             }
         }
     }
+
     const size_t m = cnt[0] + cnt[1] + cnt[2] + cnt[3];
+
     if (g_verbose) {
         // the notes not matched exactly, both sides
         std::vector<char> ex_used(on.size(), 0);
+
         for (size_t q = 0; q < ours.size(); q++) {
             bool hit = false;
+
             for (size_t i = 0; i < on.size() && !hit; i++) {
                 if (!ex_used[i] && ours[q].pitch == p.data[i] && ours[q].inserted == (ins.data[i] != 0)
                     && ours[q].onset == on.data[i] && ours[q].offset == off.data[i]) {
@@ -295,6 +335,7 @@ size_t compareRepaired(const std::vector<RepairedNote>& ours,
                     hit = true;
                 }
             }
+
             if (!hit) {
                 std::printf("      ours #%zu: pitch %d %s %.4f-%.4f score %.4f\n",
                             q,
@@ -305,6 +346,7 @@ size_t compareRepaired(const std::vector<RepairedNote>& ours,
                             ours[q].score);
             }
         }
+
         for (size_t i = 0; i < on.size(); i++) {
             if (!ex_used[i]) {
                 std::printf("      ref  #%zu: pitch %d %s %.4f-%.4f score %.4f\n",
@@ -317,6 +359,7 @@ size_t compareRepaired(const std::vector<RepairedNote>& ours,
             }
         }
     }
+
     std::printf(
         "  %-26s ours %zu (kept %d, ins %d, dropped %d), ref %zu; in order %zu; exact %zu, <=1 ms %zu, onset <=1 ms "
         "(end differs) %zu, onset <30 ms %zu, unmatched ours %zu / ref %zu; max d_score (exact) %.2e\n",
@@ -353,11 +396,13 @@ int main(int argc, char** argv)
             argv[0]);
         return 2;
     }
+
     const std::string model = argv[1];
     const Ref R {argv[2]};
     g_tol = std::stod(arg(argc, argv, "--tol", "1e-4"));
     g_report = flag(argc, argv, "--report");
     g_verbose = flag(argc, argv, "--verbose");
+
     try {
         Backend be(arg(argc, argv, "--device", "cpu"), std::stoi(arg(argc, argv, "--threads", "0")));
         std::printf("backend: %s\n", be.name().c_str());
@@ -370,9 +415,11 @@ int main(int argc, char** argv)
         const auto tnotes = refNotes(R);
         const auto order_ref = R.get("k_order");
         std::vector<int> order_r(order_ref.size());
+
         for (size_t i = 0; i < order_r.size(); i++) {
             order_r[i] = static_cast<int>(order_ref.data[i]);
         }
+
         const auto kref = refK(R);
         const auto ev16 = R.get("ev16"), ev32 = R.get("ev32");
         const auto ev16f = ev16.f32(), ev32f = ev32.f32();
@@ -390,6 +437,7 @@ int main(int argc, char** argv)
                 const auto ev = assembleEvidence(R.get("mapf").f32(), g);
                 const auto& ref = std::string(v) == "32" ? ev32 : ev16;
                 size_t bad_map = 0, bad_q = 0;
+
                 for (size_t i = 0; i < N; i++) {
                     for (int j = 0; j < N_EV; j++) {
                         if (ev[i * N_EV + j] != static_cast<float>(ref.data[i * N_EV + j])) {
@@ -400,10 +448,12 @@ int main(int argc, char** argv)
                                             ev[i * N_EV + j],
                                             ref.data[i * N_EV + j]);
                             }
+
                             (j < N_MAP ? bad_map : bad_q)++;
                         }
                     }
                 }
+
                 std::printf("  evidence assembly (f%s)    map / log-spread numbers differing %zu of %zu, "
                             "int8 steps differing %zu of %zu  %s\n",
                             v,
@@ -414,27 +464,33 @@ int main(int argc, char** argv)
                             bad_map + bad_q == 0 ? "ok" : "FAIL");
                 check(bad_map + bad_q == 0, "_std_q / assembly not exact");
             }
+
             // input_notes
             std::vector<InNote> k;
             std::vector<int> order;
             inputNotes(tnotes, k, order);
             size_t bad = k.size() != kref.size();
+
             for (size_t i = 0; i < std::min(k.size(), kref.size()); i++) {
                 bad += k[i].pitch != kref[i].pitch || k[i].vel != kref[i].vel || k[i].on != kref[i].on
                        || k[i].off != kref[i].off || order[i] != order_r[i];
             }
+
             std::printf(
                 "  input_notes                %zu notes, %zu differ  %s\n", k.size(), bad, bad == 0 ? "ok" : "FAIL");
             check(bad == 0, "input_notes");
             const auto wins = windowSpans(kref, net.maxWindow());
             const auto wref = refWins(R, "f16");
             size_t wbad = wins.size() != wref.size();
+
             for (size_t i = 0; i < std::min(wins.size(), wref.size()); i++) {
                 wbad += wins[i].t0 != wref[i].t0 || wins[i].lo != wref[i].lo || wins[i].hi != wref[i].hi;
             }
+
             std::printf(
                 "  windows                    %zu, %zu differ  %s\n", wins.size(), wbad, wbad == 0 ? "ok" : "FAIL");
             check(wbad == 0, "windows");
+
             // candidates from the reference logits, and edits / apply from the reference candidates
             for (const char* v: {"f16", "f32"}) {
                 const auto keep = R.get(std::string(v) + "_out_keep"), don = R.get(std::string(v) + "_out_don"),
@@ -447,33 +503,42 @@ int main(int argc, char** argv)
                 std::vector<float> lg;
                 std::vector<Cand> c;
                 Edits e_ref(kref.size()), e_ours(kref.size());
+
                 for (size_t wi = 0; wi < wv.size(); wi++) {
                     const auto& w = wv[wi];
                     const int n = w.hi - w.lo;
                     lg.assign(static_cast<size_t>(n) * RepairerNet::N_OUT, 0.0f);
+
                     for (int j = 0; j < n; j++) {
                         float* o = lg.data() + static_cast<size_t>(j) * RepairerNet::N_OUT;
                         o[0] = static_cast<float>(keep.data[row + j]);
+
                         for (int q = 0; q < RepairerNet::N_DON; q++)
                             o[1 + q] = static_cast<float>(don.data[(row + j) * RepairerNet::N_DON + q]);
+
                         for (int q = 0; q < RepairerNet::N_DR; q++)
                             o[1 + RepairerNet::N_DON + q] =
                                 static_cast<float>(dur.data[(row + j) * RepairerNet::N_DR + q]);
+
                         for (int q = 0; q < 2 * RepairerNet::N_INS; q++)
                             o[1 + RepairerNet::N_DON + RepairerNet::N_DR + q] =
                                 static_cast<float>(ins.data[(row + j) * 2 * RepairerNet::N_INS + q]);
                     }
+
                     std::vector<int> pitch, vel;
                     std::vector<float> on, du, evw;
                     batch(kref, order_r, ev16f.data(), w, pitch, vel, on, du, evw);
                     candidates(lg.data(), n, pitch.data(), on.data(), du.data(), net, c);
                     const CandDiff d = diffCands(c, per[wi], n);
+
                     if (flag(argc, argv, "--verbose")) {
                         for (int j = 0; j < n; j++) {
                             const Cand &a = c[j], &b = per[wi][j];
+
                             if (a.on == b.on && a.off == b.off) {
                                 continue;
                             }
+
                             const float* o = lg.data() + static_cast<size_t>(j) * RepairerNet::N_OUT;
                             std::vector<float> pr(RepairerNet::N_DON);
                             const bool don_differs = a.on != b.on;
@@ -490,16 +555,21 @@ int main(int argc, char** argv)
                                 a.off,
                                 b.on,
                                 b.off);
+
                             for (int i = std::max(0, ours_b - 3); i <= std::min(nb - 1, ours_b + 3); i++) {
                                 float sum = 0.0f;
+
                                 for (int q = std::max(0, i - h); q <= std::min(nb - 1, i + h); q++) {
                                     sum += pr[q];
                                 }
+
                                 std::printf(" [%d]%.9g", i, sum);
                             }
+
                             std::printf("\n");
                         }
                     }
+
                     kd += d.kept_diff;
                     id += d.ins_diff;
                     tot += d.n;
@@ -508,6 +578,7 @@ int main(int argc, char** argv)
                     addEdits(w, c, e_ours);
                     row += n;
                 }
+
                 std::printf("  candidates from %s logits  %zu: kept notes differing %zu, insertions differing %zu, "
                             "max d_score %.2e  %s\n",
                             v,
@@ -517,21 +588,26 @@ int main(int argc, char** argv)
                             smax,
                             kd + id == 0 ? "ok" : "FAIL");
                 check(kd + id == 0, "candidates from reference logits");
+
                 // edits arrays from the reference candidates
                 const auto pk = R.get(std::string(v) + "_edit_pk"), eon = R.get(std::string(v) + "_edit_on"),
                            eoff = R.get(std::string(v) + "_edit_off"), rins = R.get(std::string(v) + "_ins");
                 size_t ebad = 0;
                 auto same = [](double a, double b) { return (std::isnan(a) && std::isnan(b)) || a == b; };
+
                 for (size_t i = 0; i < kref.size(); i++) {
                     ebad += !same(e_ref.pk[i], pk.data[i]) || !same(e_ref.on_r[i], eon.data[i])
                             || !same(e_ref.off_r[i], eoff.data[i]);
                 }
+
                 ebad += e_ref.ins.size() * 4 != rins.size();
+
                 for (size_t i = 0; i < std::min(e_ref.ins.size(), rins.size() / 4); i++) {
                     for (int q = 0; q < 4; q++) {
                         ebad += e_ref.ins[i][q] != rins.data[4 * i + q];
                     }
                 }
+
                 std::printf("  edits from %s candidates   %zu values differ  %s\n", v, ebad, ebad == 0 ? "ok" : "FAIL");
                 check(ebad == 0, "edits");
                 RepairInfo info;
@@ -544,6 +620,7 @@ int main(int argc, char** argv)
                     compareRepaired(out2, info, R, v, (std::string("apply (") + v + " logits)").c_str());
                 check(bad2 == 0, "apply from candidates of the reference logits");
             }
+
             // what the float16 accumulation changes in Python itself:
             // the f32 variant's repaired notes against the package's
             {
@@ -551,6 +628,7 @@ int main(int argc, char** argv)
                            ins = R.get("f32_rep_inserted"), sc = R.get("f32_rep_score");
                 std::vector<RepairedNote> v32(on.size());
                 RepairInfo inf;
+
                 for (size_t i = 0; i < v32.size(); i++) {
                     v32[i] = {on.data[i],
                               off.data[i],
@@ -559,34 +637,43 @@ int main(int argc, char** argv)
                               static_cast<float>(sc.data[i])};
                     (v32[i].inserted ? inf.inserted : inf.kept)++;
                 }
+
                 inf.transcribed = static_cast<int>(N);
                 inf.dropped = inf.transcribed - inf.kept;
                 compareRepaired(v32, inf, R, "f16", "python: f32 vs f16 itself");
             }
+
             // map evidence from the reference maps, when available (the 30 s fixture's transcriber dump)
             const std::string maps_dir = arg(argc, argv, "--maps", "");
+
             if (!maps_dir.empty()) {
                 Maps m;
                 const char* heads[] = {"onset", "frame", "offset", "onset2", "frame2", "offset2"};
+
                 for (int h = 0; h < N_HEADS; h++) {
                     const auto a = npy::load(maps_dir + "/map_" + heads[h] + ".npy");
                     m.T = static_cast<int>(a.shape[0]);
                     m.L = static_cast<int>(a.shape[1]);
                     m.m[h] = a.f32();
                 }
+
                 const auto spn = noteSpans(tnotes, m.T);
                 const auto L = R.get("span_L"), A = R.get("span_A"), B = R.get("span_B"), S = R.get("span_S");
                 size_t sbad = 0;
+
                 for (size_t i = 0; i < N; i++) {
                     sbad += spn[i].L != L.data[i] || spn[i].A != A.data[i] || spn[i].B != B.data[i]
                             || spn[i].S != S.data[i];
                 }
+
                 const auto mf31 = mapEvidence(m, spn);
                 const auto mref = R.get("mapf");
                 size_t mbad = 0;
+
                 for (size_t i = 0; i < mf31.size(); i++) {
                     mbad += mf31[i] != static_cast<float>(mref.data[i]);
                 }
+
                 std::printf("  spans / map_evidence       (reference maps) spans differing %zu, "
                             "map numbers differing %zu of %zu  %s\n",
                             sbad,
@@ -602,26 +689,32 @@ int main(int argc, char** argv)
         {
             // one window: the host features, then the outputs
             const Ref W {R.dir + "/win"};
+
             if (W.has("ev")) {
                 const auto pi = W.get("pitch"), ve = W.get("vel"), on = W.get("on"), du = W.get("dur");
                 const int n = static_cast<int>(pi.size());
                 std::vector<int> pitch(n), vel(n);
+
                 for (int i = 0; i < n; i++) {
                     pitch[i] = static_cast<int>(pi.data[i]);
                     vel[i] = static_cast<int>(ve.data[i]);
                 }
+
                 const auto onf = on.f32(), duf = du.f32(), evf = W.get("ev").f32();
                 std::vector<float> cf(static_cast<size_t>(n) * RepairerNet::N_CONT);
                 net.contFeatures(n, onf.data(), duf.data(), pitch.data(), cf.data());
                 const auto cref = W.get("cont_in");
                 std::printf("  window %s: %d notes (bucket %d)\n", W.dir.c_str(), n, RepairerNet::bucket(n));
                 tensor("cont features (110)", cf, cref);
+
                 // per feature group: fourier on / ld / end, ld & dur, context (8), grid (28)
                 const int groups[][2] = {{0, 24}, {24, 48}, {48, 72}, {72, 74}, {74, 82}, {82, 110}};
                 const char* gname[] = {
                     "fourier(on)", "fourier(log dur)", "fourier(end)", "log dur, dur", "context", "grid"};
+
                 for (int g = 0; g < 6; g++) {
                     double mx = 0;
+
                     for (int i = 0; i < n; i++)
                         for (int j = groups[g][0]; j < groups[g][1]; j++)
                             mx = std::max(mx,
@@ -636,6 +729,7 @@ int main(int argc, char** argv)
                 std::vector<float> keep(n), don(static_cast<size_t>(n) * RepairerNet::N_DON),
                     dur(static_cast<size_t>(n) * RepairerNet::N_DR),
                     ins(static_cast<size_t>(n) * 2 * RepairerNet::N_INS);
+
                 for (int i = 0; i < n; i++) {
                     const float* o = out.data() + static_cast<size_t>(i) * RepairerNet::N_OUT;
                     keep[i] = o[0];
@@ -647,6 +741,7 @@ int main(int argc, char** argv)
                                 2 * RepairerNet::N_INS,
                                 ins.data() + static_cast<size_t>(i) * 2 * RepairerNet::N_INS);
                 }
+
                 tensor("out keep", keep, W.get("out_keep"));
                 tensor("out don", don, W.get("out_don"));
                 tensor("out dur", dur, W.get("out_dur"));
@@ -666,6 +761,7 @@ int main(int argc, char** argv)
                             r <= 1e-6 ? "ok" : "FAIL");
                 check(r <= 1e-6, "query chunking changes the outputs");
             }
+
             // every window of each variant (its own evidence): outputs, candidates, apply
             for (const std::string v: {"f16", "f32"}) {
                 const auto wv = refWins(R, v);
@@ -681,10 +777,12 @@ int main(int argc, char** argv)
                 double smax = 0;
                 net.resetStats();
                 const double t0 = now_s();
+
                 for (size_t wi = 0; wi < wv.size(); wi++) {
                     batch(kref, order_r, evv.data(), wv[wi], pitch, vel, on, du, evw);
                     const int n = wv[wi].hi - wv[wi].lo;
                     net.run(n, pitch.data(), vel.data(), on.data(), du.data(), evw.data(), lg);
+
                     for (int i = 0; i < n; i++) {
                         const float* o = lg.data() + static_cast<size_t>(i) * RepairerNet::N_OUT;
                         keep.push_back(o[0]);
@@ -693,6 +791,7 @@ int main(int argc, char** argv)
                             dur.end(), o + 1 + RepairerNet::N_DON, o + 1 + RepairerNet::N_DON + RepairerNet::N_DR);
                         ins.insert(ins.end(), o + 1 + RepairerNet::N_DON + RepairerNet::N_DR, o + RepairerNet::N_OUT);
                     }
+
                     candidates(lg.data(), n, pitch.data(), on.data(), du.data(), net, c);
                     const CandDiff d = diffCands(c, per[wi], n);
                     kd += d.kept_diff;
@@ -701,6 +800,7 @@ int main(int argc, char** argv)
                     smax = std::max(smax, d.score_max);
                     addEdits(wv[wi], c, e);
                 }
+
                 const double dt = now_s() - t0;
                 const auto& st = net.stats();
                 std::printf(
@@ -762,10 +862,12 @@ int main(int argc, char** argv)
                 hst.store_bytes / 1e6,
                 hst.sums_bytes / 1e6,
                 static_cast<double>(maps.T) * maps.L * C_H * 4 / 1e6);
+
             // the transcriber's notes: same pitch / voice in the same order, times within 0.1 ms (the transcriber's own
             // parity criterion), and the same frames A / B and the same rounded repairer inputs
             size_t nbad = notes.size() != tnotes.size();
             double d_on = 0, d_off = 0, d_conf = 0;
+
             for (size_t i = 0; i < std::min(notes.size(), tnotes.size()); i++) {
                 d_on = std::max(d_on, std::abs(notes[i].onset - tnotes[i].onset));
                 d_off = std::max(d_off, std::abs(notes[i].offset - tnotes[i].offset));
@@ -774,6 +876,7 @@ int main(int argc, char** argv)
                         || std::abs(notes[i].onset - tnotes[i].onset) > 1e-4
                         || std::abs(notes[i].offset - tnotes[i].offset) > 1e-4;
             }
+
             std::printf("  transcriber notes          ours %zu, ref %zu, "
                         "differing %zu (max d_onset %.2e s, d_offset %.2e s, d_conf %.2e)  %s\n",
                         notes.size(),
@@ -784,36 +887,44 @@ int main(int argc, char** argv)
                         d_conf,
                         nbad == 0 ? "ok" : "DIFFER");
             check(nbad == 0, "transcriber notes");
+
             if (nbad == 0) {
                 const auto sp = noteSpans(notes, maps.T);
                 {
                     const auto L = R.get("span_L"), A = R.get("span_A"), B = R.get("span_B"), S = R.get("span_S");
                     size_t sbad = 0;
+
                     for (size_t i = 0; i < N; i++) {
                         sbad += sp[i].L != L.data[i] || sp[i].A != A.data[i] || sp[i].B != B.data[i]
                                 || sp[i].S != S.data[i];
                     }
+
                     std::vector<InNote> k;
                     std::vector<int> order;
                     inputNotes(notes, k, order);
                     size_t kbad = 0;
+
                     for (size_t i = 0; i < N; i++) {
                         kbad += k[i].pitch != kref[i].pitch || k[i].vel != kref[i].vel || k[i].on != kref[i].on
                                 || k[i].off != kref[i].off || order[i] != order_r[i];
                     }
+
                     std::printf("  spans / input notes        spans differing %zu, input notes differing %zu  %s\n",
                                 sbad,
                                 kbad,
                                 sbad + kbad == 0 ? "ok" : "DIFFER");
                     check(sbad + kbad == 0, "spans / input notes");
                 }
+
                 const auto mfe = mapEvidence(maps, sp);
                 tensor("map numbers (31)", mfe, R.get("mapf"));
                 const Gathered g = gatherHidden(*hs, sp);
                 std::printf("  hidden-store misses        %d  %s\n", g.misses, g.misses == 0 ? "ok" : "FAIL");
+
                 if (g.misses != 0) {
                     g_fail++; // never tolerated, also not with --report
                 }
+
                 tensor("at  vs f32 accumulation", g.at, R.get("at32"));
                 {
                     // Python's mean is (cs[B] - cs[A]) / (B - A) of float32-rounded float64 prefix sums over the whole
@@ -822,22 +933,29 @@ int main(int argc, char** argv)
                     // own difference (twice the largest |at - at32|). Every element must be within that bound.
                     const auto mref = R.get("mean32"), aref = R.get("at32");
                     double at_max = 0;
+
                     for (size_t i = 0; i < aref.size(); i++) {
                         at_max = std::max(at_max, std::abs(g.at[i] - aref.data[i]));
                     }
+
                     auto ulp = [](float x) {
                         x = std::abs(x);
                         return static_cast<double>(std::nextafter(x, INFINITY) - x);
                     };
+
                     size_t viol = 0, beyond_hidden = 0;
                     double worst = 0, gran_max = 0;
+
                     for (size_t i = 0; i < N; i++) {
                         const float* ca = hs->prefix(sp[i].A, sp[i].L);
                         const float* cb = hs->prefix(sp[i].B, sp[i].L);
+
                         if (ca == nullptr || cb == nullptr) {
                             continue;
                         }
+
                         const int n = std::max(sp[i].B - sp[i].A, 1);
+
                         for (int c = 0; c < C_H; c++) {
                             const double d = std::abs(g.mean[i * C_H + c] - mref.data[i * C_H + c]);
                             const double gran = (ulp(ca[c]) + ulp(cb[c])) / n;
@@ -848,6 +966,7 @@ int main(int argc, char** argv)
                             worst = std::max(worst, d / bound);
                         }
                     }
+
                     double mx;
                     const double r = relL2(g.mean.data(), mref.data.data(), mref.size(), &mx);
                     std::printf(
@@ -865,6 +984,7 @@ int main(int argc, char** argv)
                         viol == 0 ? "ok" : "FAIL");
                     check(viol == 0, "mean beyond the cumsum granularity");
                 }
+
                 tensor("at  vs f16 (package)", g.at, R.get("at16"), 1.0);
                 tensor("mean vs f16 (package)", g.mean, R.get("mean16"), 1.0);
                 std::vector<int8_t> q;
@@ -877,15 +997,18 @@ int main(int argc, char** argv)
                     *nm = *nq = *notes_any = 0;
                     for (size_t i = 0; i < N; i++) {
                         bool any = false;
+
                         for (int j = 0; j < N_EV; j++) {
                             if (a[i * N_EV + j] != b[i * N_EV + j]) {
                                 (j < N_MAP ? *nm : *nq)++;
                                 any = true;
                             }
                         }
+
                         *notes_any += any;
                     }
                 };
+
                 size_t nm, nq, na;
                 {
                     // the evidence is quantised: the int8 steps may differ by at most 1, the 31 float16 map numbers
@@ -898,15 +1021,20 @@ int main(int argc, char** argv)
                         return std::ldexp(
                             1.0, std::max(-24, static_cast<int>(std::floor(std::log2(std::max(lo, 6.1e-5f)))) - 10));
                     };
+
                     for (size_t i = 0; i < N; i++) {
                         for (int j = 0; j < N_EV; j++) {
                             const float a = ev[i * N_EV + j], b = ev32f[i * N_EV + j];
+
                             if (a == b) {
                                 continue;
                             }
+
                             const float lo = std::min(std::abs(a), std::abs(b));
+
                             if (j < N_MAP - 2) {
                                 const double st = std::abs(a - b) / f16_ulp(lo);
+
                                 if (st > 1.0 + 1e-9 && g_verbose) {
                                     std::printf("      note %zu map column %d: ours %.6g ref %.6g (%.0f f16 steps)\n",
                                                 i,
@@ -915,19 +1043,24 @@ int main(int argc, char** argv)
                                                 b,
                                                 st);
                                 }
+
                                 max_f16 = std::max(max_f16, st);
                             } else if (j < N_MAP) {
                                 const float* x = (j == N_MAP - 2 ? g.at.data() : g.mean.data()) + i * C_H;
                                 const double* xr = (j == N_MAP - 2 ? aref : mref).data.data() + i * C_H;
                                 double d2 = 0, mu = 0, v2 = 0;
+
                                 for (int c = 0; c < C_H; c++) {
                                     d2 += (x[c] - xr[c]) * (x[c] - xr[c]);
                                     mu += xr[c];
                                 }
+
                                 mu /= C_H;
+
                                 for (int c = 0; c < C_H; c++) {
                                     v2 += (xr[c] - mu) * (xr[c] - mu);
                                 }
+
                                 const double sd = std::sqrt(v2 / C_H);
                                 const double bound = std::sqrt(d2) / (std::sqrt(static_cast<double>(C_H)) * sd) * 1.01
                                                      + f16_ulp(std::max(std::abs(a), std::abs(b)));
@@ -938,6 +1071,7 @@ int main(int argc, char** argv)
                             }
                         }
                     }
+
                     const bool ok = max_step <= 1 && max_f16 <= 1.0 + 1e-9 && spread_worst <= 1.0;
                     std::printf(
                         "  evidence steps             largest int8 difference %d step(s), largest map-number "
@@ -949,6 +1083,7 @@ int main(int argc, char** argv)
                         ok ? "ok" : "FAIL");
                     check(ok, "evidence differs by more than its inputs explain");
                 }
+
                 evdiff(ev, ev32f, &nm, &nq, &na);
                 std::printf("  evidence vs f32 variant    map numbers differing %zu of %zu, "
                             "int8 steps differing %zu of %zu (notes with any: %zu)\n",
@@ -978,6 +1113,7 @@ int main(int argc, char** argv)
                                 mx);
                 }
             }
+
             RepairInfo info;
             rep.net().resetStats();
             t0 = now_s();
@@ -997,9 +1133,11 @@ int main(int argc, char** argv)
                 st.compute_s,
                 tm.post_s,
                 rep.lastMisses());
+
             if (rep.lastMisses() != 0) {
                 g_fail++;
             }
+
             const size_t b32 = compareRepaired(out, info, R, "f32", "repaired vs f32 variant");
             check(b32 == 0, "repaired notes vs the f32-accumulation reference");
             compareRepaired(out, info, R, "f16", "repaired vs f16 (package)");
@@ -1008,6 +1146,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
+
     std::printf(g_fail ? "%d check(s) FAILED\n" : "all checks passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -19,6 +19,7 @@ struct SparseRows {
     std::vector<float> w;
 
     static SparseRows fromDense(const std::vector<float>& dense, int rows, int cols);
+
     /** out[r] = sum_c w[r, c] * in[c] */
     void apply(const float* in, float* out) const;
 };
@@ -52,6 +53,7 @@ private:
         std::unique_ptr<PowerStft> stft;
         SparseRows fb;
     };
+
     int mBins = 0;
     int mShiftLo = 0;
     float mLogEps = 1e-5f;

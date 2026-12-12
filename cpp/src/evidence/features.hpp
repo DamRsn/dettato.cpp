@@ -22,6 +22,7 @@ constexpr int PITCH_LO = 21;
 struct NoteSpan {
     int L, A, B, S;
 };
+
 std::vector<NoteSpan> noteSpans(const std::vector<TranscribedNote>& notes, int T);
 
 /** features.py map_evidence: (N, 31) row-major float32. */
@@ -44,6 +45,7 @@ struct Gathered {
     std::vector<float> at, mean; // (N, C_H)
     int misses = 0; // notes whose A / B the store did not keep (must be 0)
 };
+
 Gathered gatherHidden(const HiddenStore& hs, const std::vector<NoteSpan>& sp);
 
 /** transcribe_with_evidence's assembly: (N, 769) from the map numbers and the two hidden vectors. q (optional) gets the
@@ -64,6 +66,7 @@ void inputNotes(const std::vector<TranscribedNote>& notes, std::vector<InNote>& 
 
 /** numpy's round(x, 4) of a float64: rint(x * 1e4) / 1e4. */
 double npRound4(double x);
+
 /** Python's round(x, 4): the float64 nearest to the decimal rounding of x's exact value. */
 double pyRound4(double x);
 

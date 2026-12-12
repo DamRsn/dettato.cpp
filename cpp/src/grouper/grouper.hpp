@@ -67,6 +67,7 @@ public:
         double delta = 0, strength = 0, shift = 0, r = 1;
         std::vector<float> y;
     };
+
     Retune retune(const float* x16, size_t n) const;
 
     /**

@@ -21,14 +21,18 @@ struct Maps {
     void note(int lane, int t0, int t1)
     {
         on[t0 * L + lane] = 0.95f;
+
         if (t0 > 0) {
             on[(t0 - 1) * L + lane] = 0.4f;
         }
+
         for (int t = t0; t <= t1; t++) {
             fr[t * L + lane] = 0.9f;
         }
+
         off[t1 * L + lane] = 0.9f;
     }
+
     std::vector<dtt::DecodedNote> decode() const
     {
         return dtt::decodeVoice(on.data(), fr.data(), off.data(), T, L, HOP, dtt::DecodeParams {});
@@ -60,9 +64,11 @@ TEST_CASE("notes come out sorted by onset, one per peak", "[pure][decode]")
     m.note(43, 20, 80); // MIDI 64, same onset
     const auto notes = m.decode();
     REQUIRE(notes.size() == 3);
+
     for (size_t i = 1; i < notes.size(); i++) {
         CHECK(notes[i - 1].onset <= notes[i].onset);
     }
+
     CHECK(notes.back().pitch == 69);
 }
 

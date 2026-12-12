@@ -37,6 +37,7 @@ public:
      * PCEN is the exact causal convolution with the truncated exponential kernel (see pcen()).
      */
     void compute(const float* audio, size_t n, float* X, float* P) const;
+
     /** The first step of compute(): X = the log HCQT (no PCEN / standardisation yet), P. */
     void logHcqt(const float* audio, size_t n, float* X, float* P) const { mHcqt.compute(audio, n, X, P); }
 
@@ -47,11 +48,13 @@ public:
      * kernel s (1 - s)^j, j < K), then the same float32 compression.
      */
     void pcen(float* X, int C, int T, int F) const;
+
     /** front.standardise, per channel over (T, bins), in place. */
     static void standardise(float* X, int C, int T, int F);
 
     /** HDemix.raw for one window: P (extBins, T), notes (N, 12), mask -> (N, hdFeatures()). */
     void hdemixRaw(const float* P, int T, const float* notes, const uint8_t* mask, int N, float* out) const;
+
     /** Prof's input for one window: X (channels, T, bins), notes -> (N, 4 channels). */
     void profRaw(const float* X, int T, const float* notes, int N, float* out) const;
 

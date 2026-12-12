@@ -24,6 +24,7 @@ StaticGraph::~StaticGraph()
     if (mAlloc != nullptr) {
         ggml_gallocr_free(mAlloc);
     }
+
     if (mCtx != nullptr) {
         ggml_free(mCtx);
     }
@@ -33,9 +34,11 @@ ggml_tensor* StaticGraph::input(ggml_type type, std::vector<int64_t> ne, const c
 {
     DTT_CHECK(!ne.empty() && ne.size() <= 4, "input needs 1-4 dims");
     ggml_tensor* t = ggml_new_tensor(mCtx, type, static_cast<int>(ne.size()), ne.data());
+
     if (name != nullptr) {
         ggml_set_name(t, name);
     }
+
     ggml_set_input(t);
     return t;
 }
@@ -45,6 +48,7 @@ void StaticGraph::output(ggml_tensor* t, const char* name)
     if (name != nullptr) {
         ggml_set_name(t, name);
     }
+
     ggml_set_output(t);
     ggml_build_forward_expand(mGraph, t);
 }

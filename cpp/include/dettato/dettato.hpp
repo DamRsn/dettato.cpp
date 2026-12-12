@@ -54,12 +54,16 @@ struct LoadOptions {
      * when that GPU cannot run the networks (error_detail then says why).
      */
     std::optional<size_t> device;
+
     /** CPU threads; 0 = one per physical performance core the process may use. */
     int n_threads = 0;
+
     /** Polled during loading; returning true makes load() return Error::Cancelled. */
     std::function<bool()> should_cancel;
+
     /** Fraction of the weights uploaded, 0..1. */
     std::function<void(float)> on_progress;
+
     /**
      * Set to the reason when load() fails (e.g. the operation a device cannot run), or when Auto had to fall back from
      * a GPU to the CPU; empty otherwise. For logs.
@@ -83,6 +87,7 @@ struct Progress {
 struct TranscribeOptions {
     /** Run the drum model. It only runs when the source rate is at least 40 kHz (it reads the 7.8-20 kHz band). */
     bool drums = true;
+
     /**
      * Returning true makes transcribe() return Error::Cancelled. Polled before every network call, and on the CPU
      * inside them too, so it should be cheap. It can be called from a second thread, never from two at once.
@@ -133,6 +138,7 @@ public:
 
     /** The device the networks run on. */
     const Device& device() const;
+
     /** Why the last call failed, for logs; empty after a success. */
     const std::string& lastErrorMessage() const;
 

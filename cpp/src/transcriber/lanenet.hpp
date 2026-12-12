@@ -53,6 +53,7 @@ public:
 
     /** After run(): logits, ne [heads, lane, frame, window] (heads fastest). */
     void logits(std::vector<float>& out) const;
+
     /** After run(): ne [C, lane, frame, window]. */
     void hidden(std::vector<float>& out) const;
     void stem(std::vector<float>& out) const;
@@ -75,6 +76,7 @@ private:
     ggml_tensor* mPmixS = nullptr; // [K + 1, P * P] lane-shift indicator, see py/convert.py pmix_shift
     bool mFlashAttn = true; // fused attention (ggml_flash_attn_ext), see Attention
     bool mPmixBroadcast = true; // PitchMix's matmul broadcasts the lane matrices over the batch (dim 3); where the
+
     // backend cannot (Backend::matmulBroadcastsDim3), they are repeated per window
 
     ggml_context* mCtx = nullptr;

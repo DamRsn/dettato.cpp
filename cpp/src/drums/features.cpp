@@ -22,28 +22,38 @@ namespace
     {
         if (n < 8) {
             double res = 0.0;
+
             for (size_t i = 0; i < n; i++) {
                 res += a[i];
             }
+
             return res;
         }
+
         if (n <= 128) {
             double r[8];
+
             for (int j = 0; j < 8; j++) {
                 r[j] = a[j];
             }
+
             size_t i = 8;
+
             for (; i < n - (n % 8); i += 8) {
                 for (int j = 0; j < 8; j++) {
                     r[j] += a[i + j];
                 }
             }
+
             double res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+
             for (; i < n; i++) {
                 res += a[i];
             }
+
             return res;
         }
+
         size_t n2 = n / 2;
         n2 -= n2 % 8;
         return pairwiseSum(a, n2) + pairwiseSum(a + n2, n - n2);
@@ -60,20 +70,25 @@ namespace
         const int nb = n_fft / 2 + 1;
         DTT_CHECK(dense.size() % nb == 0, "filterbank %s does not have %d bins", fb.c_str(), nb);
         s.bands = static_cast<int>(dense.size() / nb);
+
         for (int r = 0; r < s.bands; r++) {
             const float* row = dense.data() + static_cast<size_t>(r) * nb;
             int a = 0, b = nb;
+
             while (a < nb && row[a] == 0.0f) {
                 a++;
             }
+
             while (b > a && row[b - 1] == 0.0f) {
                 b--;
             }
+
             s.start.push_back(a);
             s.len.push_back(b - a);
             s.off.push_back(s.w.size());
             s.w.insert(s.w.end(), row + a, row + b);
         }
+
         return s;
     }
 
@@ -81,18 +96,23 @@ namespace
     void parallelFor(int n, int threads, F&& f)
     {
         threads = std::max(1, std::min(threads, n));
+
         if (threads == 1) {
             f(0, n);
             return;
         }
+
         std::vector<std::thread> pool;
         const int chunk = (n + threads - 1) / threads;
+
         for (int i = 0; i < threads; i++) {
             const int a = i * chunk, b = std::min(n, a + chunk);
+
             if (a < b) {
                 pool.emplace_back([&f, a, b] { f(a, b); });
             }
         }
+
         for (auto& t: pool) {
             t.join();
         }
@@ -115,9 +135,11 @@ DrumFeatures::~DrumFeatures() = default;
 double DrumFeatures::levelGain(const float* x, size_t n)
 {
     std::vector<double> sq(n);
+
     for (size_t i = 0; i < n; i++) {
         sq[i] = static_cast<double>(x[i]) * static_cast<double>(x[i]);
     }
+
     const double mean = pairwiseSum(sq.data(), n) / static_cast<double>(n);
     const double rms = std::sqrt(mean) + 1e-9;
     return std::pow(10.0, -18.0 / 20.0) / rms;
@@ -132,36 +154,46 @@ void DrumFeatures::logspec(
         constexpr int BLOCK = 32;
         std::vector<float> buf(static_cast<size_t>(BLOCK) * N), pw(nb);
         std::vector<std::complex<float>> spec(static_cast<size_t>(BLOCK) * nb);
+
         for (int b0 = f0; b0 < f1; b0 += BLOCK) {
             const int nf = std::min(BLOCK, f1 - b0);
+
             for (int k = 0; k < nf; k++) {
                 // torch.stft(center=True, pad_mode="constant"): frame t is centred on sample t * hop, zeros outside
                 const long c = static_cast<long>(b0 + k) * s.hop - half;
                 float* fr = buf.data() + static_cast<size_t>(k) * N;
+
                 for (int i = 0; i < N; i++) {
                     const long j = c + i;
                     fr[i] = (j >= 0 && j < static_cast<long>(n)) ? x[j] * s.window[i] : 0.0f;
                 }
             }
+
             pocketfft::shape_t shape = {static_cast<size_t>(nf), static_cast<size_t>(N)};
             pocketfft::stride_t sin = {static_cast<ptrdiff_t>(N * sizeof(float)), sizeof(float)};
             pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)),
                                         sizeof(std::complex<float>)};
             pocketfft::r2c(shape, sin, sout, 1, pocketfft::FORWARD, buf.data(), spec.data(), 1.0f, 1);
+
             for (int k = 0; k < nf; k++) {
                 const std::complex<float>* sp = spec.data() + static_cast<size_t>(k) * nb;
+
                 for (int b = 0; b < nb; b++) {
                     const float m = std::sqrt(sp[b].real() * sp[b].real() + sp[b].imag() * sp[b].imag()); // s.abs()
                     pw[b] = m * m; // ** 2
                 }
+
                 float* o = out + static_cast<size_t>(b0 + k) * stride;
+
                 for (int r = 0; r < s.bands; r++) {
                     const float* w = s.w.data() + s.off[r];
                     const float* p = pw.data() + s.start[r];
                     double acc = 0.0;
+
                     for (int i = 0; i < s.len[r]; i++) {
                         acc += static_cast<double>(w[i]) * p[i];
                     }
+
                     o[r] = std::log(static_cast<float>(acc) + floor);
                 }
             }
@@ -179,12 +211,14 @@ std::vector<float>
     // x44 * gain with a Python float: numpy does it in float32 (the scalar cast to float32)
     const float g32 = static_cast<float>(levelGain(x44, n));
     std::vector<float> x(n);
+
     for (size_t i = 0; i < n; i++) {
         x[i] = x44[i] * g32;
     }
 
     std::vector<float> x16_own;
     const std::vector<float>* x16 = x16_in;
+
     if (x16 == nullptr) {
         x16_own = resample(x.data(), n, mSr, mSr16, threads);
         x16 = &x16_own;

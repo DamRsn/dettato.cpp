@@ -20,10 +20,12 @@ struct ParsedNote {
     int track, channel, pitch, velocity;
     long on_tick, off_tick;
 };
+
 struct ParsedTrack {
     std::string name;
     int program = -1;
 };
+
 struct ParsedMidi {
     int format = -1, ntracks = 0, division = 0;
     std::vector<ParsedTrack> tracks;
@@ -41,6 +43,7 @@ ParsedMidi parse(const std::vector<unsigned char>& d)
     m.ntracks = be16(10);
     m.division = be16(12);
     size_t o = 14;
+
     for (int k = 0; k < m.ntracks; k++) {
         REQUIRE(std::string(d.begin() + static_cast<long>(o), d.begin() + static_cast<long>(o) + 4) == "MTrk");
         const size_t end = o + 8 + be32(o + 4);
@@ -49,40 +52,52 @@ ParsedMidi parse(const std::vector<unsigned char>& d)
         std::map<std::pair<int, int>, std::pair<long, int>> open; // (channel, pitch) -> (tick, velocity)
         long tick = 0;
         int status = 0;
+
         while (o < end) {
             long delta = 0;
             unsigned char c;
+
             do {
                 c = d.at(o++);
                 delta = (delta << 7) | (c & 0x7f);
             } while (c & 0x80);
             tick += delta;
+
             if (d.at(o) & 0x80) {
                 status = d.at(o++);
             }
+
             if (status == 0xff) {
                 const int type = d.at(o++);
                 long len = 0;
+
                 do {
                     c = d.at(o++);
                     len = (len << 7) | (c & 0x7f);
                 } while (c & 0x80);
+
                 if (type == 0x03) {
                     tr.name.assign(d.begin() + static_cast<long>(o), d.begin() + static_cast<long>(o) + len);
                 }
+
                 o += static_cast<size_t>(len);
                 continue;
             }
+
             const int kind = status & 0xf0, ch = status & 0x0f;
+
             if (kind == 0xc0 || kind == 0xd0) {
                 if (kind == 0xc0) {
                     tr.program = d.at(o);
                 }
+
                 o += 1;
                 continue;
             }
+
             const int a = d.at(o), b = d.at(o + 1);
             o += 2;
+
             if (kind == 0x90 && b > 0) {
                 open[{ch, a}] = {tick, b};
             } else if (kind == 0x80 || (kind == 0x90 && b == 0)) {
@@ -92,10 +107,12 @@ ParsedMidi parse(const std::vector<unsigned char>& d)
                 open.erase(it);
             }
         }
+
         CHECK(open.empty());
         m.tracks.push_back(tr);
         o = end;
     }
+
     CHECK(o == d.size());
     return m;
 }
@@ -110,6 +127,7 @@ void put16(std::vector<unsigned char>& d, uint32_t v)
     d.push_back(static_cast<unsigned char>(v & 0xff));
     d.push_back(static_cast<unsigned char>((v >> 8) & 0xff));
 }
+
 void put32(std::vector<unsigned char>& d, uint32_t v)
 {
     put16(d, v & 0xffff);
@@ -122,9 +140,11 @@ std::filesystem::path
 {
     std::vector<unsigned char> d = {'R', 'I', 'F', 'F'};
     put32(d, static_cast<uint32_t>(36 + data.size()));
+
     for (char c: std::string("WAVEfmt ")) {
         d.push_back(static_cast<unsigned char>(c));
     }
+
     put32(d, 16);
     put16(d, static_cast<uint32_t>(fmt));
     put16(d, static_cast<uint32_t>(ch));
@@ -132,9 +152,11 @@ std::filesystem::path
     put32(d, static_cast<uint32_t>(rate * ch * bits / 8));
     put16(d, static_cast<uint32_t>(ch * bits / 8));
     put16(d, static_cast<uint32_t>(bits));
+
     for (char c: std::string("data")) {
         d.push_back(static_cast<unsigned char>(c));
     }
+
     put32(d, static_cast<uint32_t>(data.size()));
     d.insert(d.end(), data.begin(), data.end());
     const auto p = tempFile(name);
@@ -162,9 +184,11 @@ TEST_CASE("writeMidi: a type-1 file at 480 ticks per quarter, 120 BPM", "[pure][
     CHECK(m.tracks[1].program == 0);
     CHECK(m.tracks[2].name == "drums");
     REQUIRE(m.notes.size() == 3);
+
     for (const ParsedNote& n: m.notes) {
         if (n.track == 1) {
             CHECK(n.channel == 0);
+
             if (n.pitch == 60) {
                 CHECK(n.on_tick == 480); // 0.5 s at 960 ticks per second
                 CHECK(n.off_tick == 960);
@@ -185,15 +209,18 @@ TEST_CASE("writeMidi: a type-1 file at 480 ticks per quarter, 120 BPM", "[pure][
 TEST_CASE("readWav: 16-bit stereo PCM is downmixed to mono", "[pure][wav]")
 {
     std::vector<unsigned char> data;
+
     for (int i = 0; i < 100; i++) {
         put16(data, static_cast<uint16_t>(16384)); // L = 0.5
         put16(data, static_cast<uint16_t>(-8192 & 0xffff)); // R = -0.25
     }
+
     const auto p = writeWav("s16.wav", 1, 2, 22050, 16, data);
     const dtt::Audio a = dtt::readWav(p.string());
     std::filesystem::remove(p);
     CHECK(a.rate == 22050.0);
     REQUIRE(a.samples.size() == 100);
+
     for (float v: a.samples) {
         CHECK(v == 0.125f);
     }
@@ -203,11 +230,13 @@ TEST_CASE("readWav: 32-bit float and 24-bit PCM", "[pure][wav]")
 {
     std::vector<unsigned char> f32;
     const float vals[3] = {0.25f, -1.0f, 0.75f};
+
     for (float v: vals) {
         uint32_t u;
         std::memcpy(&u, &v, 4);
         put32(f32, u);
     }
+
     const auto p = writeWav("f32.wav", 3, 1, 48000, 32, f32);
     const dtt::Audio a = dtt::readWav(p.string());
     std::filesystem::remove(p);

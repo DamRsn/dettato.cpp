@@ -47,33 +47,41 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
     mTiming = Timing {};
     auto* hs = dynamic_cast<HiddenStore*>(&sink);
     DTT_CHECK(hs != nullptr, "repair() needs the sink from makeSink()");
+
     // the evidence of every note (transcribe_with_evidence), in Transcriber.notes order
     const auto sp = noteSpans(notes, maps.T);
     const auto mapf = mapEvidence(maps, sp);
     const Gathered g = gatherHidden(*hs, sp);
     mLastMisses = g.misses;
+
     if (g.misses > 0) {
         logMessage(LogLevel::Warn,
                    format("evidence: %d notes read hidden states the store had not kept (zeros used)", g.misses));
     }
+
     const auto ev = assembleEvidence(mapf, g);
     mTiming.evidence_s = secs(t_ev);
+
     // the repairer's notes, sorted, and 8 s windows of them
     std::vector<InNote> k;
     std::vector<int> order;
     inputNotes(notes, k, order);
     const auto wins = windowSpans(k, mNet->maxWindow());
+
     // run the windows grouped by graph bucket (one graph build per bucket), keep each window's candidates
     std::vector<std::vector<Cand>> cands(wins.size());
     std::vector<size_t> by_bucket(wins.size());
+
     for (size_t i = 0; i < wins.size(); i++) {
         by_bucket[i] = i;
     }
+
     std::stable_sort(by_bucket.begin(), by_bucket.end(), [&](size_t a, size_t b) {
         return RepairerNet::bucket(wins[a].hi - wins[a].lo) < RepairerNet::bucket(wins[b].hi - wins[b].lo);
     });
     std::vector<int> pitch, vel;
     std::vector<float> on, dur, evw, logits;
+
     for (size_t wi: by_bucket) {
         const WindowSpan& w = wins[wi];
         const int n = w.hi - w.lo;
@@ -83,6 +91,7 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
         dur.resize(n);
         evw.resize(static_cast<size_t>(n) * N_EV);
         const float t0 = static_cast<float>(w.t0);
+
         for (int j = 0; j < n; j++) {
             const InNote& x = k[w.lo + j];
             pitch[j] = x.pitch;
@@ -93,6 +102,7 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
                         N_EV,
                         evw.data() + static_cast<size_t>(j) * N_EV);
         }
+
         auto t = clk::now();
         mNet->run(n, pitch.data(), vel.data(), on.data(), dur.data(), evw.data(), logits);
         mTiming.net_s += secs(t);
@@ -100,11 +110,14 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
         candidates(logits.data(), n, pitch.data(), on.data(), dur.data(), *mNet, cands[wi]);
         mTiming.post_s += secs(t);
     }
+
     const auto t_ap = clk::now();
     Edits e(k.size());
+
     for (size_t i = 0; i < wins.size(); i++) {
         addEdits(wins[i], cands[i], e);
     }
+
     RepairInfo tmp;
     auto out =
         applyEdits(k, e, static_cast<double>(mKeepTh), static_cast<double>(mInsertTh), info != nullptr ? info : &tmp);

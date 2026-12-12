@@ -23,6 +23,7 @@ namespace dtt::ev
 namespace
 {
     constexpr float RMS_EPS = 1e-6f;
+
     // `2 * math.pi * x` with x a float32 tensor: the Python product 2 * math.pi, cast to float32 by the tensor op
     constexpr float TWO_PI_F = static_cast<float>(2.0 * 3.141592653589793);
     constexpr int MAX_NODES = 8192;
@@ -37,12 +38,15 @@ namespace
         if (x <= 2) {
             return 1;
         }
+
         int b = 0;
         uint64_t v = static_cast<uint64_t>(x) - 1;
+
         while (v) {
             b++;
             v >>= 1;
         }
+
         return b;
     }
 
@@ -57,24 +61,30 @@ namespace
         const int64_t step = int64_t {1} << power, mask = step - 1;
         float acc[levels] = {0.0f, 0.0f, 0.0f, 0.0f};
         int64_t i = 0;
+
         for (; i + step <= size;) {
             for (int64_t j = 0; j < step; ++j, ++i) {
                 acc[0] += x[i * stride];
             }
+
             for (int j = 1; j < levels; ++j) {
                 acc[j] += acc[j - 1];
                 acc[j - 1] = 0.0f;
+
                 if ((i & (mask << (j * power))) != 0) {
                     break;
                 }
             }
         }
+
         for (; i < size; ++i) {
             acc[0] += x[i * stride];
         }
+
         for (int j = 1; j < levels; ++j) {
             acc[0] += acc[j];
         }
+
         return acc[0];
     }
 
@@ -89,6 +99,7 @@ struct RepairerNet::W {
     struct Blk {
         ggml_tensor *qkv, *o, *w1, *w2;
     };
+
     std::vector<Blk> blk;
     ggml_tensor *head_w, *head_b;
 };
@@ -118,6 +129,7 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
     mNEv = static_cast<int>(mf.u32(p + ".n_ev"));
     mUsed = static_cast<int>(mf.u32(p + ".rope_used"));
     mMaxWin = static_cast<int>(mf.u32(p + ".max_win"));
+
     DTT_CHECK(mNEv == N_EV, "evidence width %d != %d", mNEv, N_EV);
     DTT_CHECK(static_cast<int>(mf.u32(p + ".n_don")) == N_DON && static_cast<int>(mf.u32(p + ".n_dr")) == N_DR
                   && static_cast<int>(mf.u32(p + ".n_ins_p")) == N_INS_P
@@ -125,8 +137,10 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
                   && static_cast<int>(mf.u32(p + ".n_dur")) == N_DUR
                   && static_cast<int>(mf.u32(p + ".n_slot")) == N_SLOT,
               "the repairer's output layout differs from this build");
+
     mRopeW = mf.hostF32(p + ".rope_w");
     DTT_CHECK(static_cast<int>(mRopeW.size()) * 2 == mUsed && mRopeW.size() == 14, "rope table");
+
     mFourOn = mf.hostF32(p + ".four_on");
     mFourLd = mf.hostF32(p + ".four_ld");
     mGridP = mf.hostF32(p + ".grid_P");
@@ -134,9 +148,11 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
     mDurW = mf.hostF32(p + ".dur_W");
     mDrExp = mf.hostF32(p + ".dr_exp");
     DTT_CHECK(mDurCent.size() == N_DUR && mDurW.size() == N_DUR * N_DUR && mDrExp.size() == N_DR, "candidate tables");
+
     mEmbInst = mf.hostF32(p + ".emb.inst");
     mEmbPitch = mf.hostF32(p + ".emb.pitch");
     mEmbVel = mf.hostF32(p + ".emb.vel");
+
     W& w = *mW;
     w.cont0_w = mf.tensor(p + ".cont.0.w");
     w.cont0_b = mf.tensor(p + ".cont.0.b");
@@ -147,10 +163,12 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
     w.evm2_w = mf.tensor(p + ".evm.2.w");
     w.evm2_b = mf.tensor(p + ".evm.2.b");
     w.emb_norm = mf.tensor(p + ".emb.norm");
+
     for (int i = 0; i < mLayers; i++) {
         const std::string b = format("%s.blk.%d", p.c_str(), i);
         w.blk.push_back({mf.tensor(b + ".qkv"), mf.tensor(b + ".o"), mf.tensor(b + ".w1"), mf.tensor(b + ".w2")});
     }
+
     w.head_w = mf.tensor(p + ".head.w");
     w.head_b = mf.tensor(p + ".head.b");
     DTT_CHECK(w.head_b->ne[0] == N_OUT, "head width %lld", static_cast<long long>(w.head_b->ne[0]));
@@ -164,12 +182,14 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
     // fourier(x, 12, lo, hi): a = 2 pi x / lam -> [sin a, cos a]
     auto fourier = [](float x, const std::vector<float>& lam, float* f) {
         const float px = TWO_PI_F * x;
+
         for (size_t j = 0; j < lam.size(); j++) {
             const float a = px / lam[j];
             f[j] = std::sin(a);
             f[lam.size() + j] = std::cos(a);
         }
     };
+
     for (int i = 0; i < n; i++) {
         float* f = out + static_cast<size_t>(i) * N_CONT;
         const float ld = std::log(std::max(dur[i], 1e-4f));
@@ -182,21 +202,26 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
 
     // context_features: same-key neighbours, chord size, density (inst is 0 for every note: same_inst is always true)
     const float big = 10.0f;
+
     for (int i = 0; i < n; i++) {
         const float oni = on[i];
         const float offi = on[i] + dur[i];
         float prev = big, next = big;
         int prev_j = -1;
         int chord = 0, dens = 0, near = 0;
+
         for (int j = 0; j < n; j++) {
             const float dt = on[j] - oni;
             const float adt = std::abs(dt);
             chord += adt < 0.035f;
             dens += adt < 0.5f;
+
             if (j == i || pitch[j] != pitch[i]) {
                 continue;
             }
+
             near += adt < 0.25f;
+
             if (dt <= 0.0f) {
                 if (-dt < prev) { // torch.min: the first index of the minimum
                     prev = -dt;
@@ -206,6 +231,7 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
                 next = dt;
             }
         }
+
         const float prev_off = prev_j >= 0 ? on[prev_j] + dur[prev_j] : 0.0f;
         const float prev_gap_off = prev < big ? oni - prev_off : big;
         const float next_overlap = next < big ? offi - (oni + next) : -big;
@@ -224,16 +250,20 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
     // grid_features: a comb over 72 periods; the two strongest (3-period exclusion) give phase features
     const int K = static_cast<int>(mGridP.size());
     std::vector<float> cs(static_cast<size_t>(n) * K), sn(static_cast<size_t>(n) * K);
+
     for (int i = 0; i < n; i++) {
         const float px = TWO_PI_F * on[i];
+
         for (int k = 0; k < K; k++) {
             const float a = px / mGridP[k];
             cs[static_cast<size_t>(i) * K + k] = std::cos(a);
             sn[static_cast<size_t>(i) * K + k] = std::sin(a);
         }
     }
+
     std::vector<float> R(K), phase(K), Rm(K);
     const float nn = static_cast<float>(std::max(n, 1));
+
     for (int k = 0; k < K; k++) {
         const float zr = torchSum(cs.data() + k, K, n);
         const float zi = torchSum(sn.data() + k, K, n);
@@ -241,26 +271,34 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
         phase[k] = std::atan2(zi, zr);
         Rm[k] = R[k];
     }
+
     static constexpr int SUB[6] = {1, 2, 3, 4, 6, 8};
+
     for (int pick = 0; pick < 2; pick++) {
         int kb = 0;
+
         for (int k = 1; k < K; k++) {
             if (Rm[k] > Rm[kb]) {
                 kb = k;
             }
         }
+
         const float Pk = mGridP[kb], ph = phase[kb], rk = R[kb], lp = std::log(Pk);
+
         for (int i = 0; i < n; i++) {
             float* f = out + static_cast<size_t>(i) * N_CONT + 82 + pick * 14;
             const float base = (TWO_PI_F * on[i]) / Pk - ph;
+
             for (int m = 0; m < 6; m++) {
                 const float a = static_cast<float>(SUB[m]) * base;
                 f[2 * m] = std::sin(a);
                 f[2 * m + 1] = std::cos(a);
             }
+
             f[12] = rk;
             f[13] = lp;
         }
+
         for (int k = 0; k < K; k++) {
             if (std::abs(k - kb) <= 3) {
                 Rm[k] = -1.0f;
@@ -275,6 +313,7 @@ ggml_tensor* RepairerNet::block(
 {
     const W::Blk& w = mW->blk[i];
     const int64_t D = mD, H = mHeads, hd = mHd;
+
     // attention: rows [q, k, q', k', v]; RoPE as qk * C + qk' * S (see py/convert_evidence.py)
     ggml_tensor* h = ggml_rms_norm(ctx, x, RMS_EPS); // n1's weight is folded into qkv
     ggml_tensor* qkv = linear(ctx, w.qkv, nullptr, h); // [5D, Np]
@@ -290,6 +329,7 @@ ggml_tensor* RepairerNet::block(
     const float scale = 1.0f / std::sqrt(static_cast<float>(hd));
     ggml_tensor* att = nullptr;
     const int Qc = std::min(Np, mQChunk);
+
     for (int c0 = 0; c0 < Np; c0 += Qc) {
         const int nq = std::min(Qc, Np - c0);
         ggml_tensor* qc = ggml_view_3d(ctx, q, hd, H, nq, q->nb[1], q->nb[2], static_cast<size_t>(c0) * q->nb[2]);
@@ -301,7 +341,9 @@ ggml_tensor* RepairerNet::block(
         o = ggml_reshape_2d(ctx, ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3)), D, nq);
         att = att == nullptr ? o : ggml_concat(ctx, att, o, 1);
     }
+
     x = ggml_add(ctx, x, linear(ctx, w.o, nullptr, att));
+
     // SwiGLU feed-forward (n2's weight folded into w1)
     ggml_tensor* g = linear(ctx, w.w1, nullptr, ggml_rms_norm(ctx, x, RMS_EPS)); // [2F, Np]
     g = ggml_swiglu(ctx, g); // silu(first half) * second half
@@ -334,9 +376,11 @@ void RepairerNet::build(int Np)
     // the transformer blocks, then the heads
     ggml_tensor* C3 = ggml_reshape_3d(ctx, G->ropeC, mHd, 1, Np);
     ggml_tensor* S3 = ggml_reshape_3d(ctx, G->ropeS, mHd, 1, Np);
+
     for (int i = 0; i < mLayers; i++) {
         x = block(ctx, x, i, C3, S3, G->mask, Np);
     }
+
     x = ggml_rms_norm(ctx, x, RMS_EPS); // bb.norm's weight is folded into the heads
     G->out = linear(ctx, w.head_w, w.head_b, x); // [N_OUT, Np]
     sg.output(G->out, "out");
@@ -359,6 +403,7 @@ void RepairerNet::run(int n,
 {
     DTT_CHECK(n >= 1, "empty window");
     const int Np = bucket(n);
+
     if (!mG || mG->Np != Np) {
         build(Np);
     }
@@ -371,6 +416,7 @@ void RepairerNet::run(int n,
     mInC.assign(static_cast<size_t>(hd) * Np, 1.0f);
     mInS.assign(static_cast<size_t>(hd) * Np, 0.0f);
     mInMask.assign(static_cast<size_t>(Np) * Qc, 0.0f);
+
     for (int i = 0; i < n; i++) {
         // inst(0) + pitch(p) + vel(v // 8), summed in that order
         DTT_CHECK(pitch[i] >= 0 && pitch[i] < 128 && vel[i] >= 0 && vel[i] < 128,
@@ -382,12 +428,15 @@ void RepairerNet::run(int n,
         const float* ep = mEmbPitch.data() + static_cast<size_t>(pitch[i]) * D;
         const float* evl = mEmbVel.data() + static_cast<size_t>(vel[i] / 8) * D;
         float* e = mInEmb.data() + static_cast<size_t>(i) * D;
+
         for (int c = 0; c < D; c++) {
             e[c] = (ei[c] + ep[c]) + evl[c];
         }
+
         // rotary angles: onset s x 10 frequencies, pitch x 4, each on an interleaved pair of every head's first 28 dims
         float* C = mInC.data() + static_cast<size_t>(i) * hd;
         float* S = mInS.data() + static_cast<size_t>(i) * hd;
+
         for (int j = 0; j < static_cast<int>(mRopeW.size()); j++) {
             const float pos = j < 10 ? on[i] : static_cast<float>(pitch[i]);
             const float a = pos * mRopeW[j];
@@ -398,13 +447,16 @@ void RepairerNet::run(int n,
             S[2 * j + 1] = sa;
         }
     }
+
     std::memcpy(mInEv.data(), ev, static_cast<size_t>(n) * mNEv * sizeof(float));
     contFeatures(n, on, dur, pitch, mInCf.data());
+
     for (int r = 0; r < Qc; r++) {
         for (int j = n; j < Np; j++) {
             mInMask[static_cast<size_t>(r) * Np + j] = -std::numeric_limits<float>::infinity();
         }
     }
+
     mStats.features_s += since(t0);
     const auto t1 = std::chrono::steady_clock::now();
     ggml_backend_tensor_set(mG->emb, mInEmb.data(), 0, ggml_nbytes(mG->emb));

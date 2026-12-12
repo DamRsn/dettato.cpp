@@ -41,9 +41,11 @@ std::vector<DrumHit> DrumTranscriber::transcribe(
     // x16 = resample(x44 * gain) = gain * resample(x44): the features multiply by the gain as numpy does (float32)
     const float g32 = static_cast<float>(DrumFeatures::levelGain(audio44k, n));
     std::vector<float> x16(n16);
+
     for (size_t i = 0; i < n16; i++) {
         x16[i] = audio16k[i] * g32;
     }
+
     return run(audio44k, n, &x16, info);
 }
 
@@ -56,6 +58,7 @@ std::vector<DrumHit>
             info->router = std::numeric_limits<float>::quiet_NaN();
             info->model.clear();
         }
+
         return {};
     }
 
@@ -68,10 +71,12 @@ std::vector<DrumHit>
 
     std::string model;
     auto hits = mDecoder->decode(P, model);
+
     if (info != nullptr) {
         info->router = static_cast<float>(P.router);
         info->model = model;
     }
+
     return hits;
 }
 

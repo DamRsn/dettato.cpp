@@ -36,6 +36,7 @@ Stat compare(const std::vector<float>& a, const std::vector<double>& ref)
 {
     Stat s;
     double num = 0, den = 0;
+
     for (size_t i = 0; i < ref.size(); i++) {
         const double d = a[i] - ref[i];
         s.max_abs = std::max(s.max_abs, std::abs(d));
@@ -43,6 +44,7 @@ Stat compare(const std::vector<float>& a, const std::vector<double>& ref)
         num += d * d;
         den += ref[i] * ref[i];
     }
+
     s.rel_l2 = std::sqrt(num / std::max(den, 1e-30));
     return s;
 }
@@ -52,11 +54,13 @@ void report(const std::string& name, const std::vector<float>& ours, const npy::
     if (tol < 0) {
         tol = g_tol;
     }
+
     if (ours.size() != ref.size()) {
         std::printf("  %-22s SIZE MISMATCH ours %zu ref %zu\n", name.c_str(), ours.size(), ref.size());
         g_fail++;
         return;
     }
+
     const Stat s = compare(ours, ref.data);
     const bool ok = s.rel_l2 <= tol;
     g_fail += ok ? 0 : 1;
@@ -72,6 +76,7 @@ void report(const std::string& name, const std::vector<float>& ours, const npy::
 std::vector<float> clToTorch(const std::vector<float>& x, int64_t C, int64_t P, int64_t T)
 {
     std::vector<float> o(x.size());
+
     for (int64_t c = 0; c < C; c++)
         for (int64_t t = 0; t < T; t++)
             for (int64_t p = 0; p < P; p++)
@@ -86,6 +91,7 @@ std::string arg(int argc, char** argv, const char* key, const char* def)
             return argv[i + 1];
         }
     }
+
     return def;
 }
 
@@ -100,17 +106,21 @@ struct FullSink : TapSink {
         , buf(static_cast<size_t>(T_) * L_ * C_, 0.0f)
     {
     }
+
     void window(int tap, int g0, int a, int b, const float* w, const float* data, int C_, int L_, int Fw) override
     {
         if (tap != HIDDEN) {
             return;
         }
+
         for (int t = a; t < b; t++) {
             const int f = t - g0;
             const float wt = w[t - a];
+
             for (int l = 0; l < L; l++) {
                 const float* src = data + static_cast<size_t>(C) * (l + static_cast<size_t>(L) * f);
                 float* dst = buf.data() + (static_cast<size_t>(t) * L + l) * C;
+
                 for (int c = 0; c < C; c++) {
                     dst[c] += src[c] * wt;
                 }
@@ -128,8 +138,10 @@ int main(int argc, char** argv)
                      argv[0]);
         return 2;
     }
+
     const std::string model = argv[1], dir = argv[2];
     g_tol = std::stod(arg(argc, argv, "--tol", "1e-3"));
+
     try {
         Backend be(arg(argc, argv, "--device", "cpu"), std::stoi(arg(argc, argv, "--threads", "0")));
         std::printf("backend: %s\n", be.name().c_str());
@@ -162,8 +174,10 @@ int main(int argc, char** argv)
                    npy::load(dir + "/win/hidden.npy"));
             net.logits(v);
             const char* heads[] = {"onset", "frame", "offset", "onset2", "frame2", "offset2"};
+
             for (int h = 0; h < N_HEADS; h++) {
                 std::vector<float> o(static_cast<size_t>(net.framesOut()) * net.lanes());
+
                 for (int t = 0; t < net.framesOut(); t++)
                     for (int l = 0; l < net.lanes(); l++)
                         o[static_cast<size_t>(t) * net.lanes() + l] =
@@ -189,18 +203,23 @@ int main(int argc, char** argv)
                         s,
                         audio.size() / 16000.0 / s);
             const char* heads[] = {"onset", "frame", "offset", "onset2", "frame2", "offset2"};
+
             for (int h = 0; h < N_HEADS; h++) {
                 report(std::string("map_") + heads[h], maps.m[h], npy::load(dir + "/run/map_" + heads[h] + ".npy"));
             }
+
             // the reference accumulates in float16; ours in float32 (looser tolerance)
             std::vector<float> wsum(lo.T, 0.0f);
             const auto w = tr.taper(lo.Fw);
+
             for (long s0: lo.starts) {
                 const int g0 = tr.frameOffset(s0, lo.g_pad);
+
                 for (int t = std::max(0, g0); t < std::min(lo.T, g0 + lo.Fw); t++) {
                     wsum[t] += w[t - g0];
                 }
             }
+
             for (int t = 0; t < lo.T; t++)
                 for (size_t i = 0; i < static_cast<size_t>(sink.L) * sink.C; i++)
                     sink.buf[static_cast<size_t>(t) * sink.L * sink.C + i] /= std::max(wsum[t], 1e-6f);
@@ -210,18 +229,24 @@ int main(int argc, char** argv)
             const auto on = npy::load(dir + "/run/notes_onset.npy"), off = npy::load(dir + "/run/notes_offset.npy"),
                        pitch = npy::load(dir + "/run/notes_pitch.npy"), slot = npy::load(dir + "/run/notes_slot.npy"),
                        conf = npy::load(dir + "/run/notes_conf.npy");
+
             // exact matches: same pitch and slot, onset within 0.1 ms
             std::multimap<std::pair<int, int>, size_t> refidx;
+
             for (size_t i = 0; i < on.size(); i++) {
                 refidx.emplace(std::make_pair(static_cast<int>(pitch.data[i]), static_cast<int>(slot.data[i])), i);
             }
+
             size_t match = 0;
             double d_on = 0, d_off = 0, d_conf = 0;
             std::vector<char> used(on.size(), 0);
+
             for (const auto& n: notes) {
                 auto [lo_it, hi_it] = refidx.equal_range({n.pitch, n.slot});
+
                 for (auto it = lo_it; it != hi_it; ++it) {
                     const size_t i = it->second;
+
                     if (!used[i] && std::abs(on.data[i] - n.onset) < 1e-4) {
                         used[i] = 1;
                         match++;
@@ -232,6 +257,7 @@ int main(int argc, char** argv)
                     }
                 }
             }
+
             const bool ok = match == notes.size() && match == on.size();
             g_fail += ok ? 0 : 1;
             std::printf(
@@ -248,6 +274,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
+
     std::printf(g_fail ? "%d check(s) FAILED\n" : "all checks passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

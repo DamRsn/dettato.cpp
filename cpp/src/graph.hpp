@@ -38,10 +38,13 @@ public:
 
     /** A new input tensor, ne fastest first (1-4 dims). */
     ggml_tensor* input(ggml_type type, std::vector<int64_t> ne, const char* name = nullptr);
+
     /** Marks a result to keep and read back; adds it (and what it depends on) to the graph. */
     void output(ggml_tensor* t, const char* name = nullptr);
+
     /** Adds a tensor to the graph without marking it as an output (e.g. a set_rows chain). */
     void expand(ggml_tensor* t);
+
     /** Checks every op against the backend, then allocates. what names the network in the error. */
     void finalize(const char* what);
     void compute() const;
