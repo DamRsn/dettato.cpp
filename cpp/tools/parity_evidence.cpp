@@ -6,8 +6,8 @@
 // MODEL holds the "tr." and "ev." tensors (py/convert.py --stages transcriber,evidence). Sections:
 //   host     the host-side pieces on the reference's own inputs: _std_q / evidence assembly, input_notes, the windows,
 //            candidates from the reference logits, edits / apply from the reference candidates (all exact)
-//   model    the network on the reference batches: one window stage by stage, then every window's outputs and what
-//            candidates / apply make of them
+//   model    the network on the reference batches: one window's host features and outputs, then every window's
+//            outputs and what candidates / apply make of them
 //   full     the C++ transcriber's pass 1 with the evidence sink, then repair(): notes, evidence, repaired notes, against
 //            the f32-accumulation variant (exact on the CPU) and the package's float16 one (reported)
 // Exit status 0 when every check passes. --report: print the comparisons without failing on them (the GPU runs).
@@ -598,7 +598,7 @@ int main(int argc, char** argv)
         // ================================================================== the network on reference batches
         std::printf("[model]\n");
         {
-            // one window, stage by stage
+            // one window: the host features, then the outputs
             const Ref W {R.dir + "/win"};
             if (W.has("ev")) {
                 const auto pi = W.get("pitch"), ve = W.get("vel"), on = W.get("on"), du = W.get("dur");
@@ -627,21 +627,10 @@ int main(int argc, char** argv)
                                                    - cref.data[static_cast<size_t>(i) * 110 + j]));
                     std::printf("    %-20s max_abs %.3e\n", gname[g], mx);
                 }
-                net.setDebug(true);
-                std::vector<float> out, v;
+
+                // the network's outputs, head by head
+                std::vector<float> out;
                 net.run(n, pitch.data(), vel.data(), onf.data(), duf.data(), evf.data(), out);
-                net.debug("emb", v);
-                tensor("NoteEmbed", v, W.get("emb"));
-                for (int i = 0; i < net.layers(); i++) {
-                    net.debug(format("block_%d", i), v);
-                    tensor(format("block %d", i), v, W.get(format("block_%d", i)));
-                }
-                net.debug("bb", v);
-                const auto nw = mf.hostF32("ev.bb_norm_w");
-                for (size_t i = 0; i < v.size(); i++) {
-                    v[i] *= nw[i % nw.size()];
-                }
-                tensor("backbone (normed)", v, W.get("bb"));
                 std::vector<float> keep(n), don(static_cast<size_t>(n) * RepairerNet::N_DON),
                     dur(static_cast<size_t>(n) * RepairerNet::N_DR),
                     ins(static_cast<size_t>(n) * 2 * RepairerNet::N_INS);
@@ -660,12 +649,11 @@ int main(int argc, char** argv)
                 tensor("out don", don, W.get("out_don"));
                 tensor("out dur", dur, W.get("out_dur"));
                 tensor("out ins", ins, W.get("out_ins"));
-                net.setDebug(false);
+
                 // the query chunking (windows above 512 notes) on this window: chunks of 64 must give the same outputs
+                RepairerNet net64(mf, be, 64);
                 std::vector<float> out64;
-                net.setQueryChunk(64);
-                net.run(n, pitch.data(), vel.data(), onf.data(), duf.data(), evf.data(), out64);
-                net.setQueryChunk(RepairerNet::Q_CHUNK);
+                net64.run(n, pitch.data(), vel.data(), onf.data(), duf.data(), evf.data(), out64);
                 std::vector<double> o512(out.begin(), out.end());
                 double mx;
                 const double r = relL2(out64.data(), o512.data(), o512.size(), &mx);

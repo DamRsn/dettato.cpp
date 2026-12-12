@@ -35,7 +35,11 @@ public:
     static constexpr int BUCKET = 64;
     static constexpr int Q_CHUNK = 512;
 
-    RepairerNet(const ModelFile& mf, const Backend& be);
+    /**
+     * @param query_chunk Queries per attention chunk. A chunk's score matrix is (keys, queries) per head, so this
+     *        bounds it for the biggest windows; the outputs do not depend on it.
+     */
+    RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk = Q_CHUNK);
     ~RepairerNet();
     RepairerNet(const RepairerNet&) = delete;
     RepairerNet& operator=(const RepairerNet&) = delete;
@@ -45,7 +49,7 @@ public:
     /** NoteEmbed's continuous input for n notes (window-relative onsets, durations), (n, 110) row-major. */
     void contFeatures(int n, const float* on, const float* dur, const int* pitch, float* out) const;
 
-    /** One window -> (n, N_OUT) logits. ev: (n, 769). With debug on, the intermediate tensors are kept (debug()). */
+    /** One window -> (n, N_OUT) logits. ev: (n, 769). */
     void run(int n,
              const int* pitch,
              const int* vel,
@@ -54,19 +58,10 @@ public:
              const float* ev,
              std::vector<float>& out);
 
-    /** Queries per attention chunk (default Q_CHUNK; the parity tool sets small values to exercise the chunking). */
-    void setQueryChunk(int q) { mQChunk = q; }
-
-    /** Keep intermediate tensors (emb, block_0..8, bb = the final RMSNorm with its weight) for the parity tests. */
-    void setDebug(bool on) { mDebug = on; }
-    /** After run(): a debug tensor for the n real notes, (n, d) row-major. */
-    void debug(const std::string& name, std::vector<float>& out) const;
-
     const std::vector<float>& durCent() const { return mDurCent; }
     const std::vector<float>& durW() const { return mDurW; }
     const std::vector<float>& drExp() const { return mDrExp; }
     int maxWindow() const { return mMaxWin; }
-    int layers() const { return mLayers; }
 
     struct Stats {
         int builds = 0;
@@ -90,9 +85,7 @@ private:
     struct W;
     std::unique_ptr<W> mW;
     std::unique_ptr<Graph> mG;
-    bool mDebug = false;
     int mQChunk = Q_CHUNK;
-    int mLastN = 0;
     Stats mStats;
     // host input buffers
     std::vector<float> mInEmb, mInCf, mInEv, mInC, mInS, mInMask;

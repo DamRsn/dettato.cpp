@@ -98,16 +98,16 @@ struct RepairerNet::Graph {
     int Np = 0, Qc = 0;
     ggml_tensor *emb = nullptr, *cf = nullptr, *ev = nullptr, *ropeC = nullptr, *ropeS = nullptr, *mask = nullptr;
     ggml_tensor* out = nullptr;
-    std::vector<std::pair<std::string, ggml_tensor*>> dbg;
     explicit Graph(const Backend& be)
         : g(be, MAX_NODES)
     {
     }
 };
 
-RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be)
+RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk)
     : mBe(be)
     , mW(std::make_unique<W>())
+    , mQChunk(query_chunk)
 {
     const std::string p = "ev";
     mD = static_cast<int>(mf.u32(p + ".d"));
@@ -324,29 +324,24 @@ void RepairerNet::build(int Np)
     G->ropeC = sg.input(GGML_TYPE_F32, {mHd, Np}, "rope_c");
     G->ropeS = sg.input(GGML_TYPE_F32, {mHd, Np}, "rope_s");
     G->mask = sg.input(GGML_TYPE_F32, {Np, G->Qc}, "key_mask");
-    auto mark = [&](ggml_tensor* t, const std::string& name) {
-        if (mDebug) {
-            sg.output(t, name.c_str());
-            G->dbg.emplace_back(name, t);
-        }
-    };
+
     // NoteEmbed: (embeddings + cont MLP) + evidence MLP, RMSNorm
     ggml_tensor* x = ggml_add(
         ctx, G->emb, linear(ctx, w.cont2_w, w.cont2_b, ggml_silu(ctx, linear(ctx, w.cont0_w, w.cont0_b, G->cf))));
     x = ggml_add(ctx, x, linear(ctx, w.evm2_w, w.evm2_b, ggml_silu(ctx, linear(ctx, w.evm0_w, w.evm0_b, G->ev))));
     x = ggml_mul(ctx, ggml_rms_norm(ctx, x, RMS_EPS), w.emb_norm);
-    mark(x, "emb");
+
+    // the transformer blocks, then the heads
     ggml_tensor* C3 = ggml_reshape_3d(ctx, G->ropeC, mHd, 1, Np);
     ggml_tensor* S3 = ggml_reshape_3d(ctx, G->ropeS, mHd, 1, Np);
     for (int i = 0; i < mLayers; i++) {
         x = block(ctx, x, i, C3, S3, G->mask, Np);
-        mark(x, format("block_%d", i));
     }
     x = ggml_rms_norm(ctx, x, RMS_EPS); // bb.norm's weight is folded into the heads
-    mark(x, "bb");
     G->out = linear(ctx, w.head_w, w.head_b, x); // [N_OUT, Np]
     sg.output(G->out, "out");
     sg.finalize("the evidence repairer");
+
     mStats.builds++;
     mStats.build_s += since(t0);
     mStats.compute_bytes_max = std::max(mStats.compute_bytes_max, sg.computeBytes());
@@ -363,11 +358,11 @@ void RepairerNet::run(int n,
                       std::vector<float>& out)
 {
     DTT_CHECK(n >= 1, "empty window");
-    mLastN = n;
     const int Np = bucket(n);
-    if (!mG || mG->Np != Np || mG->Qc != std::min(Np, mQChunk) || mDebug == mG->dbg.empty()) {
+    if (!mG || mG->Np != Np) {
         build(Np);
     }
+
     const auto t0 = std::chrono::steady_clock::now();
     const int D = mD, hd = mHd, Qc = mG->Qc;
     mInEmb.assign(static_cast<size_t>(D) * Np, 0.0f);
@@ -422,21 +417,6 @@ void RepairerNet::run(int n,
     out.resize(static_cast<size_t>(n) * N_OUT);
     ggml_backend_tensor_get(mG->out, out.data(), 0, out.size() * sizeof(float));
     mStats.compute_s += since(t1);
-}
-
-void RepairerNet::debug(const std::string& name, std::vector<float>& out) const
-{
-    DTT_CHECK(mG, "no graph");
-    for (const auto& [nm, t]: mG->dbg) {
-        if (nm == name) {
-            std::vector<float> all;
-            readTensor(t, all);
-            all.resize(static_cast<size_t>(mLastN) * t->ne[0]);
-            out = std::move(all);
-            return;
-        }
-    }
-    throw Failure("no debug tensor " + name);
 }
 
 } // namespace dtt::ev
