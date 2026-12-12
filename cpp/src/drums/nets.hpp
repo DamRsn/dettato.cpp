@@ -1,12 +1,11 @@
 #pragma once
 
-#include <map>
+#include <cstddef>
 #include <memory>
+#include <vector>
 
 struct ggml_context;
 struct ggml_tensor;
-#include <string>
-#include <vector>
 
 namespace dtt
 {
@@ -14,18 +13,13 @@ namespace dtt
 class Backend;
 class ModelFile;
 
-/** Intermediate tensors for the parity tool, each in the reference's layout (numpy row-major, batch dimension dropped). */
-struct DrumTaps {
-    bool stem = false; // also the drum-kit stem output (56, T/2, 20): large
-    std::map<std::string, std::vector<float>> t;
-};
-
 /**
- * Time per part of a transcribe() call, milliseconds, summed over the models. Graph parts count from the moment the graph
- * holds the backend; on a GPU the experts run concurrently, so the parts overlap and can sum to more than the total.
+ * Time per part of a DrumNets::run() call, milliseconds, summed over the models. Graph parts count from the moment the
+ * graph holds the backend; on a GPU the experts run concurrently, so the parts overlap and can sum to more than the
+ * call took.
  */
 struct DrumTiming {
-    double features = 0, embed = 0, trunk = 0, cq = 0, adapter = 0, host_gru = 0, decode = 0, total = 0;
+    double embed = 0, trunk = 0, cq = 0, adapter = 0, host_gru = 0;
     size_t compute_bytes = 0; // the largest compute buffer (device memory besides the weights)
 };
 
@@ -60,10 +54,11 @@ public:
     float routerThreshold() const { return mThRouter; }
 
     /**
-     * probabilities(feats): feats (T, 280) as float32 (the float16 values). all_models: false skips the drum-kit model when the
-     * router reaches its threshold (P.kit / P.kit_vel stay empty); the experts always run (the router needs them).
+     * probabilities(feats): feats (T, 280) as float32 (the float16 values). all_models: false skips the drum-kit model
+     * when the router reaches its threshold (P.kit / P.kit_vel stay empty); the experts always run (the router needs
+     * them). tm, when given, receives the time per part.
      */
-    DrumProbs run(const float* feats, int T, bool all_models, DrumTaps* taps, DrumTiming* tm) const;
+    DrumProbs run(const float* feats, int T, bool all_models, DrumTiming* tm = nullptr) const;
 
     /**
      * The cq branch runs over the whole song in one graph up to 1.5 windows of this many output frames (50 fps); longer
@@ -78,24 +73,10 @@ public:
 
 private:
     class Exec;
-    std::vector<float> embedChunk(Exec& ex,
-                                  const Net& w,
-                                  const float* feats,
-                                  int stride,
-                                  int a,
-                                  int b,
-                                  DrumTaps* taps,
-                                  const std::string& p,
-                                  DrumTiming* tm) const;
-    std::vector<float> embed(Exec& ex,
-                             const Net& w,
-                             const float* feats,
-                             int stride,
-                             int T,
-                             bool long_path,
-                             DrumTaps* taps,
-                             const std::string& p,
-                             DrumTiming* tm) const;
+    std::vector<float>
+        embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b, DrumTiming* tm) const;
+    std::vector<float>
+        embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path, DrumTiming* tm) const;
     /** trunk + heads: h (N, W), z (N, K), v (N, K). */
     void trunk(Exec& ex,
                const Net& w,
@@ -104,8 +85,6 @@ private:
                std::vector<float>& h,
                std::vector<float>& z,
                std::vector<float>& v,
-               DrumTaps* taps,
-               const std::string& p,
                DrumTiming* tm) const;
     ggml_tensor* cqConv(struct ggml_context* ctx, const Expert& w, int i, struct ggml_tensor* x) const;
     ggml_tensor* cqProj(struct ggml_context* ctx, const Expert& w, struct ggml_tensor* z3) const;
@@ -119,8 +98,6 @@ private:
                  std::vector<float>& drum,
                  std::vector<float>& timp,
                  std::vector<float>& vel,
-                 DrumTaps* taps,
-                 const std::string& p,
                  DrumTiming* tm) const;
 
     const Backend& mBe;

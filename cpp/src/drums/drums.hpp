@@ -13,8 +13,6 @@ class ModelFile;
 class DrumFeatures;
 class DrumNets;
 struct DrumDecoder;
-struct DrumTaps;
-struct DrumTiming;
 
 /** One drum hit, as dettato.drums.DrumTranscriber.transcribe returns it (onset / offset / velocity rounded the same way). */
 struct DrumHit {
@@ -37,8 +35,9 @@ struct DrumInfo {
  * network the reference runs, the router mean, peak picking and the timpani merge, transcribe()'s rounding. Two
  * deliberate differences, neither changing the hits: transcribe() skips the drum-kit network when the router picks the
  * orchestral model (its output would be discarded), and long songs run the experts' cq branch window by window
- * (bounded memory, the same values up to float rounding; see DrumNets::setCqChunk). The 44.1 -> 16 kHz resampler is dtt::resample, a stand-in for
- * soxr HQ (~0.3% rel L2 on the signal, ~1-2% of the hits moved; see cpp/tools/parity_drums.cpp).
+ * (bounded memory, the same values up to float rounding; see DrumNets::setCqChunk). The 44.1 -> 16 kHz resampler is
+ * dtt::resample, a stand-in for soxr HQ (~0.3% rel L2 on the signal, ~1-2% of the hits moved; see
+ * cpp/tools/parity_drums.cpp).
  *
  * Memory: weights 13 MB (f16) / 22 MB (f32). Compute buffer (device memory on a GPU): the stems run in 80 s windows and
  * the experts' cq branch in windows beyond 2 min on a GPU (6 min on the CPU backend), so it stays near 0.26 GB on a GPU
@@ -70,19 +69,6 @@ public:
     std::vector<DrumHit>
         transcribe(const float* audio44k, size_t n, const float* audio16k, size_t n16, DrumInfo* info) const;
 
-    /**
-     * The same with the parity tool's hooks: x16 replaces the internal 44.1 -> 16 kHz resampler (Python's soxr output),
-     * taps collects intermediate tensors, timing the time per part; any may be null. all_models runs the drum-kit
-     * network even when the router does not use it.
-     */
-    std::vector<DrumHit> transcribe(const float* audio44k,
-                                    size_t n,
-                                    DrumInfo* info,
-                                    const std::vector<float>* x16,
-                                    DrumTaps* taps,
-                                    DrumTiming* timing,
-                                    bool all_models) const;
-
     const DrumFeatures& features() const { return *mFeatures; }
     const DrumNets& nets() const { return *mNets; }
     DrumNets& nets() { return *mNets; }
@@ -91,6 +77,9 @@ public:
     int minSourceRate() const { return mMinSourceRate; }
 
 private:
+    /** x16: the level-normalised 16 kHz signal, or null for the features to resample audio44k themselves. */
+    std::vector<DrumHit> run(const float* audio44k, size_t n, const std::vector<float>* x16, DrumInfo* info) const;
+
     std::unique_ptr<DrumFeatures> mFeatures;
     std::unique_ptr<DrumNets> mNets;
     std::unique_ptr<DrumDecoder> mDecoder;

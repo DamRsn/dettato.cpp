@@ -1,7 +1,6 @@
 #include "drums/features.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <thread>
@@ -170,63 +169,39 @@ void DrumFeatures::logspec(
     });
 }
 
-std::vector<float> DrumFeatures::compute(
-    const float* x44, size_t n, int& T, const std::vector<float>* x16_in, Debug* dbg, int threads) const
+std::vector<float>
+    DrumFeatures::compute(const float* x44, size_t n, int& T, const std::vector<float>* x16_in, int threads) const
 {
     if (threads <= 0) {
         threads = defaultThreadCount();
     }
-    const double gain = levelGain(x44, n);
+
     // x44 * gain with a Python float: numpy does it in float32 (the scalar cast to float32)
-    const float g32 = static_cast<float>(gain);
+    const float g32 = static_cast<float>(levelGain(x44, n));
     std::vector<float> x(n);
     for (size_t i = 0; i < n; i++) {
         x[i] = x44[i] * g32;
     }
-    using Clock = std::chrono::steady_clock;
-    auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
-    auto t0 = Clock::now();
+
     std::vector<float> x16_own;
     const std::vector<float>* x16 = x16_in;
     if (x16 == nullptr) {
         x16_own = resample(x.data(), n, mSr, mSr16, threads);
         x16 = &x16_own;
     }
-    const double t_rs = ms(t0);
+
     const size_t n16 = x16->size();
     const int f_lo = static_cast<int>(1 + n16 / mLo.hop), f_hi = static_cast<int>(1 + n / mHi.hop);
     const int f_cq = static_cast<int>(1 + n16 / mCq.hop);
     T = std::min({static_cast<int>(n16 / 160), f_lo, f_hi, f_cq});
     T = std::max(T, 0);
+
     const int C = bands();
     std::vector<float> feats(static_cast<size_t>(T) * C);
-    t0 = Clock::now();
     logspec(x16->data(), n16, T, mLo, feats.data(), C, threads);
-    const double t_lo = ms(t0);
-    t0 = Clock::now();
     logspec(x.data(), n, T, mHi, feats.data() + mLo.bands, C, threads);
-    const double t_hi = ms(t0);
-    t0 = Clock::now();
     logspec(x16->data(), n16, T, mCq, feats.data() + mLo.bands + mHi.bands, C, threads);
-    const double t_cq = ms(t0);
-    if (dbg != nullptr) {
-        dbg->resample_ms = t_rs;
-        dbg->lo_ms = t_lo;
-        dbg->hi_ms = t_hi;
-        dbg->cq_ms = t_cq;
-        dbg->gain = gain;
-        dbg->x16 = *x16;
-        auto block = [&](std::vector<float>& d, int off, int nb) {
-            d.resize(static_cast<size_t>(T) * nb);
-            for (int t = 0; t < T; t++) {
-                std::copy_n(
-                    feats.data() + static_cast<size_t>(t) * C + off, nb, d.data() + static_cast<size_t>(t) * nb);
-            }
-        };
-        block(dbg->lo, 0, mLo.bands);
-        block(dbg->hi, mLo.bands, mHi.bands);
-        block(dbg->cq, mLo.bands + mHi.bands, mCq.bands);
-    }
+
     // features() returns float16; probabilities() casts back to float32
     std::vector<ggml_fp16_t> h(feats.size());
     ggml_fp32_to_fp16_row(feats.data(), h.data(), static_cast<int64_t>(feats.size()));

@@ -59,9 +59,8 @@ double DrumDecoder::pyRound(double x, int nd)
     return std::strtod(buf, nullptr);
 }
 
-std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model, std::vector<Source>* sources) const
+std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model) const
 {
-    std::vector<Source> src;
     std::vector<double> on;
     std::vector<int> ks;
     std::vector<double> vs; // velocity before transcribe()'s clip (float32 values; timpani: already clipped to 0.3..1)
@@ -73,7 +72,6 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model,
             on.push_back(static_cast<double>(fr[i]) / fps);
             ks.push_back(keys[ln[i]]);
             vs.push_back(P.kit_vel[static_cast<size_t>(fr[i]) * P.K + ln[i]]);
-            src.push_back({0, fr[i], ln[i], vs.back()});
         }
         model = "drum-kit";
     } else {
@@ -84,7 +82,6 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model,
             on.push_back(o);
             ks.push_back(keys[ln[i]]);
             vs.push_back(P.vel[static_cast<size_t>(fr[i]) * P.K + ln[i]]);
-            src.push_back({1, fr[i], ln[i], vs.back()});
             seen[keys[ln[i]]].push_back(o);
         }
         peaks(P.timpani.data(), P.N, P.KT, th_timpani, gap, fr, ln);
@@ -103,7 +100,6 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model,
             // np.clip of a float32 value with Python floats stays float32
             const float v = P.timpani[static_cast<size_t>(fr[i]) * P.KT + ln[i]];
             vs.push_back(std::min(std::max(v, 0.3f), 1.0f));
-            src.push_back({2, fr[i], ln[i], vs.back()});
         }
         model = "orchestral";
     }
@@ -117,9 +113,6 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model,
     for (size_t i: order) {
         const double v = std::min(std::max(vs[i], 0.05), 1.0);
         hits.push_back({pyRound(on[i], 4), pyRound(on[i] + hit_length, 4), ks[i], static_cast<float>(pyRound(v, 3))});
-        if (sources != nullptr) {
-            sources->push_back(src[i]);
-        }
     }
     return hits;
 }

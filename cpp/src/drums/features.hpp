@@ -14,7 +14,7 @@ class ModelFile;
  * 100 fps, [lo 128 | hi 32 | cq 120], rounded through float16 as features() returns them.
  *
  *   level   x = x44 * gain, gain bringing the float64 RMS to -18 dBFS (numpy's pairwise sum, float32 product)
- *   x16     x resampled to 16 kHz (dtt::resample standing in for soxr HQ; the parity tool can inject soxr's output)
+ *   x16     x resampled to 16 kHz (dtt::resample standing in for soxr HQ), or the caller's own 16 kHz signal
  *   lo      log(mel(|STFT 512 @16k, hop 160|^2) + 1e-5), 128 Slaney mel bands 20 Hz - 7.8 kHz
  *   hi      the same of x, STFT 1411 @44.1k hop 441, 32 mel bands 7.8 - 20 kHz
  *   cq      the same of x16, STFT 6144 hop 160, 120 log-frequency bands
@@ -28,24 +28,14 @@ public:
     explicit DrumFeatures(const ModelFile& mf, const std::string& prefix = "dr");
     ~DrumFeatures();
 
-    struct Debug {
-        double gain = 0;
-        std::vector<float> x16; // the 16 kHz signal used
-        std::vector<float> lo, hi, cq; // (T, bands), before the float16 rounding
-        double resample_ms = 0, lo_ms = 0, hi_ms = 0, cq_ms = 0;
-    };
-
     /**
-     * @param x16 if non-null, used instead of resampling x44 * gain to 16 kHz.
      * @param T out: the number of frames.
+     * @param x16 if non-null, used instead of resampling x44 * gain to 16 kHz.
+     * @param threads 0: one per core.
      * @return (T, bands()) row-major, float16 values.
      */
-    std::vector<float> compute(const float* x44,
-                               size_t n,
-                               int& T,
-                               const std::vector<float>* x16 = nullptr,
-                               Debug* dbg = nullptr,
-                               int threads = 0) const;
+    std::vector<float>
+        compute(const float* x44, size_t n, int& T, const std::vector<float>* x16 = nullptr, int threads = 0) const;
 
     /** level_gain: 10^(-18/20) / (rms + 1e-9), rms in float64 with numpy's summation order. */
     static double levelGain(const float* x, size_t n);
