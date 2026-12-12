@@ -61,7 +61,7 @@ public:
 
     ev::RepairerNet& net() const { return *mNet; }
     /** Notes of the last repair() whose hidden vectors the sink had not kept (zeros used); 0 unless the store's
-     *  candidate rules are wrong (the parity tool fails on any). */
+     *  candidate rules are wrong. repair() logs a warning when there are any. */
     int lastMisses() const { return mLastMisses; }
     /** Seconds of the last repair(): evidence (maps + gather + quantisation), the network windows, candidates + apply. */
     struct Timing {

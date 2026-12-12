@@ -9,6 +9,7 @@
 #include "evidence/hidden_store.hpp"
 #include "evidence/net.hpp"
 #include "evidence/repair.hpp"
+#include "log.hpp"
 #include "model_file.hpp"
 
 namespace dtt
@@ -51,6 +52,10 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
     const auto mapf = mapEvidence(maps, sp);
     const Gathered g = gatherHidden(*hs, sp);
     mLastMisses = g.misses;
+    if (g.misses > 0) {
+        logMessage(LogLevel::Warn,
+                   format("evidence: %d notes read hidden states the store had not kept (zeros used)", g.misses));
+    }
     const auto ev = assembleEvidence(mapf, g);
     mTiming.evidence_s = secs(t_ev);
     // the repairer's notes, sorted, and 8 s windows of them

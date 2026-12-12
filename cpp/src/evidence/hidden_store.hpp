@@ -64,8 +64,8 @@ struct DecodeThresholds {
  *   >= fr_th or fr_v[t + 1] >= fr_th (t < T - 1), fr_v[t] >= fr_th (t = T - 1). If t = e_fr (only in case (1)), e_fr - 1 >=
  *   t0 + 1 has run false while fr_v[e_fr] < fr_th, so fr_v[e_fr - 1] >= fr_th.
  *
- * Hence, with every interval widened by a margin of m frames (default 0: the bounds above are exact; a miss would show in
- * the parity tool, which counts them and fails on any):
+ * Hence, with every interval widened by a margin of m frames (default 0: the bounds above are exact; EvidenceRepairer
+ * counts the notes the store misses and logs a warning on any):
  *   candA(t)    = an onset peak of either voice in [t - 1 - m, t + 1 + m]                           -> keep H[t] and cs[t]
  *   candLast(u) = for some voice v: (on_v >= th_v or fr_v >= fr_th somewhere in [u - 1 - m, u + 1 + m]) and
  *                 (an offset peak in [u - m, u + 2 + m], or an onset peak in [u - 1 - m, u + 2 + m], or run[e] for an e in
