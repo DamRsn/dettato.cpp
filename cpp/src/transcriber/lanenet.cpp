@@ -61,13 +61,6 @@ namespace
     }
 } // namespace
 
-void LaneNet::mark(ggml_tensor* t, const char* name)
-{
-    ggml_set_name(t, name);
-    ggml_set_output(t);
-    mDebug.emplace_back(name, t);
-}
-
 ggml_tensor* LaneNet::block(ggml_context* ctx, ggml_tensor* x, const Block& w, int dil)
 {
     const int64_t C = x->ne[0], P = x->ne[1], T = x->ne[2], B = x->ne[3];
@@ -300,14 +293,12 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         x = ggml_gelu_erf(ctx, ggml_add(ctx, x, chanFirst(ctx, mf.tensor(p + ".stem.c2.b"))));
         x = ggml_conv_2d_direct(ctx, mf.tensor(p + ".stem.down.w"), x, 3, 2, 1, 1, 1, 1);
         x = ggml_add(ctx, x, chanFirst(ctx, mf.tensor(p + ".stem.down.b"))); // [96, T20, C, B]
-        if (taps.debug) {
-            mark(x, "stem");
-        }
+
         // channels-last, lanes 0..87: the skip connection and the trunk input
         x = ggml_cont(ctx, ggml_permute(ctx, x, 1, 2, 0, 3)); // [C, 96, T20, B]
         ggml_tensor* skip = ggml_cont(ctx, ggml_view_4d(ctx, x, C, L, mT20, B, x->nb[1], x->nb[2], x->nb[3], 0));
         if (taps.stem) {
-            mStem = taps.f16 ? ggml_cast(ctx, skip, GGML_TYPE_F16) : skip;
+            mStem = skip;
             ggml_set_name(mStem, "stem_tap");
             ggml_set_output(mStem);
         }
@@ -316,43 +307,21 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         ggml_tensor* h =
             ggml_conv_2d_dw_direct(ctx, dwKernel(ctx, mf.tensor(p + ".down.w")), asCwhn(ctx, skip), 1, 2, 0, 1, 1, 1);
         h = ggml_add(ctx, fromCwhn(ctx, h), mf.tensor(p + ".down.b")); // [C, L, T40, B]
-        if (taps.debug) {
-            mark(h, "down");
-        }
 
-        int layer = 0;
+        // the trunk: the blocks, with the attention pairs and the GRUs after the blocks the checkpoint names
         for (int i = 0; i < depth; i++) {
             h = block(ctx, h, blockW(format("%s.blk.%d", p.c_str(), i)), dil[i % dil.size()]);
-            if (taps.debug && i == 0) {
-                mark(h, "layers_0");
-            }
-            layer++;
             for (size_t g = 0; g < attn_at.size(); g++) {
                 if (attn_at[g] == i + 1) {
                     h = attention(ctx, h, attnW(format("%s.attn.%zu.pitch", p.c_str(), g)), false);
-                    if (taps.debug && g == 0) {
-                        mark(h, format("layers_%d", layer).c_str());
-                    }
-                    layer++;
                     h = attention(ctx, h, attnW(format("%s.attn.%zu.time", p.c_str(), g)), true);
-                    if (taps.debug && g == 0) {
-                        mark(h, format("layers_%d", layer).c_str());
-                    }
-                    layer++;
                 }
             }
             for (size_t g = 0; g < gru_at.size(); g++) {
                 if (gru_at[g] == i + 1) {
                     h = gru(ctx, mGraph, h, gruW(format("%s.gru.%zu", p.c_str(), g)));
-                    if (taps.debug && g == 0) {
-                        mark(h, format("layers_%d", layer).c_str());
-                    }
-                    layer++;
                 }
             }
-        }
-        if (taps.debug) {
-            mark(h, format("layers_%d", layer - 1).c_str());
         }
 
         // back to 20 ms: each frame twice, + the stem, BatchNorm
@@ -364,20 +333,16 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
                            B);
         h = ggml_add(ctx, ggml_reshape_4d(ctx, h, C, L, mT20, B), skip);
         h = ggml_add(ctx, ggml_mul(ctx, h, mf.tensor(p + ".up.scale")), mf.tensor(p + ".up.shift"));
-        if (taps.debug) {
-            mark(h, "up_norm");
-        }
         for (int i = 0; i < refine; i++) {
             h = block(ctx, h, blockW(format("%s.ref.%d", p.c_str(), i)), 1);
         }
-        if (taps.debug) {
-            mark(h, format("refine_%d", refine - 1).c_str());
-        }
-        if (taps.hidden || taps.debug) {
-            mHidden = taps.f16 && !taps.debug ? ggml_cast(ctx, h, GGML_TYPE_F16) : h;
+        if (taps.hidden) {
+            mHidden = h;
             ggml_set_name(mHidden, "hidden");
             ggml_set_output(mHidden);
         }
+
+        // the heads
         mLogits = linear(ctx,
                          mf.tensor(p + ".head.w"),
                          mf.tensor(p + ".head.b"),
@@ -393,11 +358,9 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         if (mStem != nullptr) {
             ggml_build_forward_expand(mGraph, mStem);
         }
-        for (auto& [n, t]: mDebug) {
-            ggml_build_forward_expand(mGraph, t);
-        }
     };
     build();
+
     // a backend without flash attention for these shapes gets the explicit softmax
     for (std::string bad = be.firstUnsupportedOp(mGraph); !bad.empty(); bad = be.firstUnsupportedOp(mGraph)) {
         if (mFlashAttn && bad.find("FLASH_ATTN") != std::string::npos) {
@@ -407,10 +370,10 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         }
         ggml_free(mCtx);
         mCtx = nullptr;
-        mDebug.clear();
         mHidden = mStem = nullptr;
         build();
     }
+
     const std::string bad = be.firstUnsupportedOp(mGraph);
     DTT_CHECK(bad.empty(), "%s cannot run the transcriber: %s", be.name().c_str(), bad.c_str());
     mAlloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(be.get()));
@@ -494,64 +457,6 @@ void LaneNet::hidden(std::vector<float>& out) const
 void LaneNet::stem(std::vector<float>& out) const
 {
     get(mStem, out);
-}
-
-bool LaneNet::tapsF16() const
-{
-    return (mHidden != nullptr && mHidden->type == GGML_TYPE_F16) || (mStem != nullptr && mStem->type == GGML_TYPE_F16);
-}
-
-void LaneNet::hiddenF16(std::vector<ggml_fp16_t>& out) const
-{
-    DTT_CHECK(mHidden != nullptr && mHidden->type == GGML_TYPE_F16, "the hidden tap is not f16");
-    out.resize(static_cast<size_t>(ggml_nelements(mHidden)));
-    read(mHidden, out.data());
-}
-
-void LaneNet::stemF16(std::vector<ggml_fp16_t>& out) const
-{
-    DTT_CHECK(mStem != nullptr && mStem->type == GGML_TYPE_F16, "the stem tap is not f16");
-    out.resize(static_cast<size_t>(ggml_nelements(mStem)));
-    read(mStem, out.data());
-}
-
-std::vector<std::string> LaneNet::debugNames() const
-{
-    std::vector<std::string> n;
-    for (auto& [name, t]: mDebug) {
-        n.push_back(name);
-    }
-    return n;
-}
-
-void LaneNet::debug(const std::string& name, std::vector<float>& out, std::vector<int64_t>& ne) const
-{
-    for (auto& [n, t]: mDebug) {
-        if (n == name) {
-            ggml_tensor* c = t;
-            out.resize(static_cast<size_t>(ggml_nelements(c)));
-            ne.assign(c->ne, c->ne + 4);
-            if (ggml_is_contiguous(c)) {
-                ggml_backend_tensor_get(c, out.data(), 0, ggml_nbytes(c));
-            } else {
-                // a permuted view: read the whole underlying storage it spans and gather with its strides
-                std::vector<float> raw(static_cast<size_t>(ggml_nbytes(c) / sizeof(float) + 1));
-                const size_t span = (ne[0] - 1) * c->nb[0] + (ne[1] - 1) * c->nb[1] + (ne[2] - 1) * c->nb[2]
-                                    + (ne[3] - 1) * c->nb[3] + sizeof(float);
-                raw.resize(span / sizeof(float));
-                ggml_backend_tensor_get(c, raw.data(), 0, span);
-                size_t i = 0;
-                for (int64_t i3 = 0; i3 < ne[3]; i3++)
-                    for (int64_t i2 = 0; i2 < ne[2]; i2++)
-                        for (int64_t i1 = 0; i1 < ne[1]; i1++)
-                            for (int64_t i0 = 0; i0 < ne[0]; i0++)
-                                out[i++] = raw[(i0 * c->nb[0] + i1 * c->nb[1] + i2 * c->nb[2] + i3 * c->nb[3])
-                                               / sizeof(float)];
-            }
-            return;
-        }
-    }
-    throw Failure("no debug tensor " + name);
 }
 
 size_t LaneNet::computeBytes() const

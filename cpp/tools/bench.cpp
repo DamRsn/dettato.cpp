@@ -56,11 +56,7 @@ int main(int argc, char** argv)
         const LaneNet::Attention attention = attn == "fused"      ? LaneNet::Attention::Fused
                                              : attn == "explicit" ? LaneNet::Attention::Explicit
                                                                   : LaneNet::Attention::Auto;
-        Transcriber tr(mf,
-                       be,
-                       B,
-                       LaneNet::Taps {taps != "none", taps == "both", false, arg(argc, argv, "--tap-f16", "0") == "1"},
-                       attention);
+        Transcriber tr(mf, be, B, LaneNet::Taps {taps != "none", taps == "both"}, attention);
         std::printf("backend %s | load %.0f ms | graph %d nodes, compute buffer %.0f MB | batch %d\n",
                     be.name().c_str(),
                     ms(t_load),
@@ -78,8 +74,8 @@ int main(int argc, char** argv)
         for (int rep = 0; rep < 3; rep++) {
             auto t = clk::now();
             for (int k = 0; k < B; k++) {
-                tr.windowHcqt(audio.data() + std::min(s0, audio.size() - std::min(audio.size(), W)),
-                              xin.data() + per * k);
+                tr.hcqt().compute(
+                    audio.data() + std::min(s0, audio.size() - std::min(audio.size(), W)), W, xin.data() + per * k);
             }
             const double t_h = ms(t);
             t = clk::now();
@@ -88,12 +84,7 @@ int main(int argc, char** argv)
             t = clk::now();
             tr.net().logits(logits);
             if (taps != "none") {
-                if (tr.net().tapsF16()) {
-                    std::vector<ggml_fp16_t> h16;
-                    tr.net().hiddenF16(h16);
-                } else {
-                    tr.net().hidden(hidden);
-                }
+                tr.net().hidden(hidden);
             }
             const double t_r = ms(t);
             std::printf(

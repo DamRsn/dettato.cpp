@@ -1,6 +1,9 @@
-// Parity of the C++ transcriber against the PyTorch reference dumps (py/dump_refs.py).
+// The C++ transcriber against the PyTorch reference dumps (py/dump_refs.py).
 //
 //   dettato_parity MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--batch B] [--tol X]
+//
+// One window: the front end (HCQT) and, on the reference HCQT, the network's outputs (hidden states, logits).
+// The whole fixture: the six maps, the averaged hidden states, the decoded notes.
 //
 // Exit status 0 when every compared tensor is within --tol relative L2 and the notes match.
 
@@ -133,30 +136,26 @@ int main(int argc, char** argv)
         ModelFile mf(model, be.get());
         std::printf("weights: %.1f MB\n", mf.bytes() / 1e6);
 
-        // ---- one window, stage by stage (batch 1)
+        // ---- one window (batch 1): the front end, then the network's outputs
         {
-            Transcriber tr(mf, be, 1, LaneNet::Taps {true, false, true});
+            Transcriber tr(mf, be, 1, LaneNet::Taps {true, false});
             LaneNet& net = tr.net();
             std::printf("window graph: %d nodes, compute buffer %.1f MB\n", net.nodes(), net.computeBytes() / 1e6);
+
             const auto x = npy::load(dir + "/win/x.npy").f32();
             const auto href = npy::load(dir + "/win/hcqt.npy");
             std::vector<float> hc(href.size());
-            tr.windowHcqt(x.data(), hc.data());
+            tr.hcqt().compute(
+                x.data(), static_cast<size_t>(std::lround(Transcriber::WIN_S * Transcriber::SR)), hc.data());
             report("hcqt", hc, href);
+
             // the network on the reference HCQT, so its errors are its own
             const auto t0 = std::chrono::steady_clock::now();
             net.run(href.f32().data());
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::printf("  (one window: %.1f ms)\n", ms);
+
             std::vector<float> v;
-            std::vector<int64_t> ne;
-            net.debug("stem", v, ne);
-            report("stem", v, npy::load(dir + "/win/stem.npy"));
-            for (const char* n:
-                 {"down", "layers_0", "layers_5", "layers_6", "layers_7", "layers_23", "up_norm", "refine_1"}) {
-                net.debug(n, v, ne);
-                report(n, clToTorch(v, ne[0], ne[1], ne[2]), npy::load(dir + "/win/" + n + ".npy"));
-            }
             net.hidden(v);
             report("hidden",
                    clToTorch(v, net.channels(), net.lanes(), net.framesOut()),
@@ -176,7 +175,7 @@ int main(int argc, char** argv)
         // ---- the whole fixture: maps, the hidden tap, notes
         {
             const int batch = std::stoi(arg(argc, argv, "--batch", "2"));
-            Transcriber tr(mf, be, batch, LaneNet::Taps {true, false, false});
+            Transcriber tr(mf, be, batch, LaneNet::Taps {true, false});
             const auto audio = npy::load(dir + "/audio16k.npy").f32();
             const auto lo = tr.layout(audio.size(), 0.25);
             FullSink sink(lo.T, tr.net().lanes(), tr.channels());

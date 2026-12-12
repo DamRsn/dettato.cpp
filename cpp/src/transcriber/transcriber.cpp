@@ -1,6 +1,5 @@
 #include "transcriber/transcriber.hpp"
 
-#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <future>
@@ -62,11 +61,6 @@ std::vector<float> Transcriber::taper(int Fw) const
         w[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * (i + 1) / (M - 1)));
     }
     return w;
-}
-
-void Transcriber::windowHcqt(const float* x, float* out) const
-{
-    mHcqt.compute(x, static_cast<size_t>(std::lround(WIN_S * SR)), out);
 }
 
 Maps Transcriber::run(const float* audio,
@@ -145,10 +139,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     // after consume(k-1) has finished. The batch index is passed by value, never stored.
     struct Outputs {
         std::vector<float> logits, hidden, stem;
-        std::vector<ggml_fp16_t> hidden16,
-            stem16; // when the taps come back as f16 (converted in consume, off the critical path)
     };
-    const bool f16 = mNet->tapsF16();
     std::vector<float> xins[2];
     Outputs s;
     auto first = [&](size_t batch) { return batch * B; };
@@ -211,17 +202,8 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
                     if (!(tap == TapSink::HIDDEN ? want_h : want_s)) {
                         continue;
                     }
-                    std::vector<float>& f32 = tap == TapSink::HIDDEN ? s.hidden : s.stem;
-                    const float* data = nullptr;
-                    if (f16) {
-                        const auto& h16 = tap == TapSink::HIDDEN ? s.hidden16 : s.stem16;
-                        f32.resize(per);
-                        ggml_fp16_to_fp32_row(h16.data() + per * k, f32.data(), static_cast<int64_t>(per));
-                        data = f32.data();
-                    } else {
-                        data = f32.data() + per * k;
-                    }
-                    sink->window(tap, g0, a, b, w.data() + (a - g0), data, C, L, Fw);
+                    const std::vector<float>& tapped = tap == TapSink::HIDDEN ? s.hidden : s.stem;
+                    sink->window(tap, g0, a, b, w.data() + (a - g0), tapped.data() + per * k, C, L, Fw);
                 }
             }
         }
@@ -260,10 +242,10 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
             }
             mNet->logits(s.logits);
             if (want_h) {
-                f16 ? mNet->hiddenF16(s.hidden16) : mNet->hidden(s.hidden);
+                mNet->hidden(s.hidden);
             }
             if (want_s) {
-                f16 ? mNet->stemF16(s.stem16) : mNet->stem(s.stem);
+                mNet->stem(s.stem);
             }
             cons = std::async(std::launch::async, consume, k);
             if (progress && !progress(static_cast<float>(std::min(first(k) + B, nwin)) / static_cast<float>(nwin))) {

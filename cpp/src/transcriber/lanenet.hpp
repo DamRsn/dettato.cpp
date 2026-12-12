@@ -25,9 +25,6 @@ public:
     struct Taps {
         bool hidden = false; // the heads' input, (C, lane, frame) per window
         bool stem = false; // the stem output on lanes 0..87, (C, lane, frame) per window
-        bool debug = false; // intermediate tensors for the parity tests
-        bool f16 =
-            false; // read the taps back as float16 (half the transfer; the Python package accumulates them in f16)
     };
 
     /** How the attention layers are computed. */
@@ -59,13 +56,6 @@ public:
     /** After run(): ne [C, lane, frame, window]. */
     void hidden(std::vector<float>& out) const;
     void stem(std::vector<float>& out) const;
-    bool tapsF16() const;
-    void hiddenF16(std::vector<ggml_fp16_t>& out) const;
-    void stemF16(std::vector<ggml_fp16_t>& out) const;
-
-    std::vector<std::string> debugNames() const;
-    /** Copies a debug tensor; ne gets its shape. */
-    void debug(const std::string& name, std::vector<float>& out, std::vector<int64_t>& ne) const;
 
     /** Bytes of the compute buffer. */
     size_t computeBytes() const;
@@ -78,7 +68,6 @@ private:
     ggml_tensor* block(ggml_context* ctx, ggml_tensor* x, const Block& w, int dil);
     ggml_tensor* attention(ggml_context* ctx, ggml_tensor* x, const Attn& w, bool time_axis);
     ggml_tensor* gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, const Gru& w);
-    void mark(ggml_tensor* t, const char* name);
     void setInputs(const float* hcqt);
 
     const Backend& mBe;
@@ -101,7 +90,6 @@ private:
     ggml_tensor* mLogits = nullptr;
     ggml_tensor* mHidden = nullptr;
     ggml_tensor* mStem = nullptr;
-    std::vector<std::pair<std::string, ggml_tensor*>> mDebug;
 };
 
 } // namespace dtt

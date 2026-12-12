@@ -124,9 +124,6 @@ public:
     /** Both voices decoded, sorted by (onset, offset, pitch). */
     std::vector<TranscribedNote> notes(const Maps& maps) const;
 
-    /** HCQT of one window into a batch slot (exposed for the parity tests). */
-    void windowHcqt(const float* x, float* out) const;
-
 private:
     Hcqt mHcqt;
     std::unique_ptr<LaneNet> mNet;

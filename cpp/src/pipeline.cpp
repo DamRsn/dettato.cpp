@@ -150,7 +150,7 @@ struct Pipeline::Impl {
         if (!tr) {
             // windows per network call: every size gives the same notes. The host buffers grow with it (the compute
             // buffer on the CPU, the taps read back from a GPU); 2 is as fast as more on a GPU, 1 is the fastest on the CPU
-            tr = std::make_unique<Transcriber>(*mf, *be, be->isCpu() ? 1 : 2, LaneNet::Taps {true, true, false});
+            tr = std::make_unique<Transcriber>(*mf, *be, be->isCpu() ? 1 : 2, LaneNet::Taps {true, true});
         }
         return *tr;
     }

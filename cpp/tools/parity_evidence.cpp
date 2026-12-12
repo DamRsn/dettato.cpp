@@ -748,7 +748,7 @@ int main(int argc, char** argv)
         // ================================================================== the whole stage
         if (!flag(argc, argv, "--skip-full")) {
             std::printf("[full]\n");
-            Transcriber tr(mf, be, 2, LaneNet::Taps {true, false, false});
+            Transcriber tr(mf, be, 2, LaneNet::Taps {true, false});
             const auto audio = R.get("audio16k").f32();
             auto sink = rep.makeSink();
             double t0 = now_s();

@@ -481,7 +481,7 @@ int main(int argc, char** argv)
         }
 
         // ---------------------------------------------------------------- pass 2 + gather
-        Transcriber tr(mf, be, 4, LaneNet::Taps {true, true, false});
+        Transcriber tr(mf, be, 4, LaneNet::Taps {true, true});
         std::vector<std::array<double, 3>> nin = fx.notes;
         for (auto& q: nin) {
             q[0] /= fx.r;
