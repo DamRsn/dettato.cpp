@@ -55,7 +55,8 @@ std::vector<RepairedNote>
 float sleefExpF(float d);
 /** torch.softmax over a float32 row on the CPU: max, SLEEF exp(x - max), the 8-lane AVX2 sum, times 1 / sum. */
 void softmaxRow(const float* x, int n, float* out);
-/** model.py _box_argmax: argmax of the zero-padded box sum of half-width h (summed in order, float32); first maximum. */
+/** model.py _box_argmax: argmax of the zero-padded box sum of half-width h (summed in order, float32);
+ *  first maximum. */
 int boxArgmax(const float* p, int n, int h);
 
 } // namespace dtt::ev

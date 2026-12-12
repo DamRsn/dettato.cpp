@@ -47,8 +47,8 @@ namespace
     }
 
     /**
-     * torch's float32 sum over a strided dimension (ATen cascade_sum / multi_row_sum: 4 levels of partial sums, combined
-     * every 16 elements), the order torch.sum(dim) uses on the CPU.
+     * torch's float32 sum over a strided dimension (ATen cascade_sum / multi_row_sum: 4 levels of partial sums,
+     * combined every 16 elements), the order torch.sum(dim) uses on the CPU.
      */
     float torchSum(const float* x, int64_t stride, int64_t size)
     {

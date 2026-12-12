@@ -1,7 +1,8 @@
 // Parity of the C++ grouper against the PyTorch reference dumps (py/dump_refs_grouper.py).
 //
 //   dettato_parity_grouper MODEL.gguf REFS_GROUPER/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X]
-//                          [--stages tuning,window,features,predict,decode,e2e,hops,sensitivity] [--variant f16_exactpcen]
+//                          [--stages tuning,window,features,predict,decode,e2e,hops,sensitivity]
+//                          [--variant f16_exactpcen]
 //
 // What each step of the stage produces, against the reference (tensors: relative L2 <= --tol; decode: exact), then end
 // to end from the audio and the reference input notes (track assignment: adjusted Rand index, names, note counts).
@@ -211,7 +212,8 @@ std::string refTrackList(const std::string& dir, const std::vector<std::string>&
     return s;
 }
 
-/** Our tracks vs a reference tracks/ dir: same names in order, same notes (times and pitch; velocity reported apart). */
+/** Our tracks vs a reference tracks/ dir: same names in order,
+ *  same notes (times and pitch; velocity reported apart). */
 void compareTracks(const char* what,
                    const std::vector<GroupTrack>& ours,
                    const std::string& dir,
@@ -251,8 +253,8 @@ void compareTracks(const char* what,
         return;
     }
     std::printf(
-        "  %-26s %s: onset/offset/pitch identical %zu/%zu (max diff %.1e s), velocity identical %zu/%zu (mean |d| %.2f, "
-        "max %.0f)%s\n",
+        "  %-26s %s: onset/offset/pitch identical %zu/%zu (max diff %.1e s), velocity identical %zu/%zu (mean |d| "
+        "%.2f, max %.0f)%s\n",
         what,
         ok ? "identical tracks" : "same tracks, notes differ",
         ntp,
@@ -515,18 +517,18 @@ int main(int argc, char** argv)
             const bool ok =
                 dd <= 1e-6 && ds <= 1e-7 && (shift != 0) == (tun.data[2] != 0) && std::abs(r - tun.data[3]) <= 1e-9;
             g_fail += ok ? 0 : 1;
-            std::printf(
-                "  cents %.9f (ref %.9f, diff %.1e), strength %.9f (ref %.9f, diff %.1e), shift %.4f, r %.9f  %s  (%.0f ms)\n",
-                delta,
-                tun.data[0],
-                dd,
-                strength,
-                tun.data[1],
-                ds,
-                shift,
-                r,
-                ok ? "ok" : "FAIL",
-                ms);
+            std::printf("  cents %.9f (ref %.9f, diff %.1e), strength %.9f (ref %.9f, diff %.1e), shift %.4f, "
+                        "r %.9f  %s  (%.0f ms)\n",
+                        delta,
+                        tun.data[0],
+                        dd,
+                        strength,
+                        tun.data[1],
+                        ds,
+                        shift,
+                        r,
+                        ok ? "ok" : "FAIL",
+                        ms);
 
             if (exists(dir + "/retuned.npy")) {
                 const auto t1 = std::chrono::steady_clock::now();
@@ -609,13 +611,13 @@ int main(int argc, char** argv)
             t0 = std::chrono::steady_clock::now();
             net.run(in); // again, warm (graph built, buffers allocated, shaders compiled)
             const double t_net2 = secs(t0);
-            std::printf(
-                "  window graph: %d nodes, compute buffer %.1f MB; readers %.0f ms, network %.0f ms first / %.0f ms warm\n",
-                net.nodes(),
-                net.computeBytes() / 1e6,
-                t_fill * 1e3,
-                t_net * 1e3,
-                t_net2 * 1e3);
+            std::printf("  window graph: %d nodes, compute buffer %.1f MB; "
+                        "readers %.0f ms, network %.0f ms first / %.0f ms warm\n",
+                        net.nodes(),
+                        net.computeBytes() / 1e6,
+                        t_fill * 1e3,
+                        t_net * 1e3,
+                        t_net2 * 1e3);
             std::vector<float> v;
             const double tol_net = gpu ? -1 : g_tol;
             net.hidden(v);
@@ -676,8 +678,8 @@ int main(int argc, char** argv)
             }
             std::printf("  meta: %zu / %zu values bit-identical\n", same, meta.size());
 
-            // the taps as the model reads them: int8 per row and the row's scale. An int8 one off is a tap within half a
-            // step of a rounding boundary.
+            // the taps as the model reads them: int8 per row and the row's scale. An int8 one off is a tap within half
+            // a step of a rounding boundary.
             const auto q = npy::load(fd + "/feat.npy");
             size_t eq = 0, d1 = 0;
             int dmax = 0;
@@ -878,11 +880,11 @@ int main(int argc, char** argv)
                 const Labels ours = labelsOf(groups, f.n);
 
                 if (reuse) {
-                    std::printf(
-                        "  tuning + retune %.2f s, features: those of the features stage, predict %.2f s, decode %.3f s\n",
-                        t_retune,
-                        t_predict,
-                        t_decode);
+                    std::printf("  tuning + retune %.2f s, features: those of the features stage, predict %.2f s, "
+                                "decode %.3f s\n",
+                                t_retune,
+                                t_predict,
+                                t_decode);
                 } else {
                     std::printf("  tuning + retune %.2f s, pass %.2f s, gather %.2f s, predict %.2f s, decode %.3f s\n",
                                 t_retune,

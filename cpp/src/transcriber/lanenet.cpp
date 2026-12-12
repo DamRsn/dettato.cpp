@@ -67,7 +67,8 @@ ggml_tensor* LaneNet::block(ggml_context* ctx, ggml_tensor* x, const Block& w, i
     // the two depthwise maps run channels-first, [P, T, C, B]
     ggml_tensor* y = ggml_cont(ctx, asCwhn(ctx, x));
     y = ggml_conv_2d_dw_direct(ctx, w.dw_w, y, 1, 1, 0, (mKt / 2) * dil, 1, dil); // time conv, kernel kt, dilation dil
-    // y + PitchMix(y): each channel's P x P banded matrix (from its taps, centre 1 for the residual), one batched matmul
+    // y + PitchMix(y): each channel's P x P banded matrix (from its taps, centre 1 for the residual),
+    // one batched matmul
     ggml_tensor* pm = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, mPmixS, w.pmix), P, P, C); // [Pj, Pi, C]
     if (!mPmixBroadcast && B > 1) {
         pm = ggml_repeat_4d(ctx, pm, P, P, C, B); // [Pj, Pi, C, B]

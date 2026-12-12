@@ -39,8 +39,8 @@ struct TranscribedNote {
 
 /**
  * Receives each window's internal states as the windows complete, in time order, for the later stages to average or
- * gather. data is (C, lane, frame) channels-last for one window; frame f of the window is song frame g0 + f. Song frames
- * [a, b) are inside the song; w[f - (a - g0)] is the Hann weight of window frame f.
+ * gather. data is (C, lane, frame) channels-last for one window; frame f of the window is song frame g0 + f. Song
+ * frames [a, b) are inside the song; w[f - (a - g0)] is the Hann weight of window frame f.
  */
 class TapSink
 {

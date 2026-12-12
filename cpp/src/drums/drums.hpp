@@ -14,7 +14,8 @@ class DrumFeatures;
 class DrumNets;
 struct DrumDecoder;
 
-/** One drum hit, as dettato.drums.DrumTranscriber.transcribe returns it (onset / offset / velocity rounded the same way). */
+/** One drum hit, as dettato.drums.DrumTranscriber.transcribe returns it
+ *  (onset / offset / velocity rounded the same way). */
 struct DrumHit {
     double onset, offset; // seconds
     int pitch; // GM drum key; timpani hits are on keys 41-53, the key being the drum's pitch
@@ -28,8 +29,8 @@ struct DrumInfo {
 };
 
 /**
- * The drum stage (dettato/drums): 44.1 kHz mono audio -> drum hits on GM drum keys. The drum-kit model (a DrumNet), three
- * orchestral experts and their router, all in the GGUF's "dr." tensors (py/convert_drums.py).
+ * The drum stage (dettato/drums): 44.1 kHz mono audio -> drum hits on GM drum keys. The drum-kit model (a DrumNet),
+ * three orchestral experts and their router, all in the GGUF's "dr." tensors (py/convert_drums.py).
  *
  * Matches the reference in structure: the features (three STFTs, rounded through float16 as the reference does), every
  * network the reference runs, the router mean, peak picking and the timpani merge, transcribe()'s rounding. Two
@@ -61,8 +62,8 @@ public:
     std::vector<DrumHit> transcribe(const float* audio44k, size_t n, DrumInfo* info) const;
 
     /**
-     * The same, given also the 16 kHz version of the same audio that the pipeline already made for the transcriber (with
-     * dtt::resample): the features then skip their own 44.1 -> 16 kHz resampling (~0.3 s of a 4-min song). The
+     * The same, given also the 16 kHz version of the same audio that the pipeline already made for the transcriber
+     * (with dtt::resample): the features then skip their own 44.1 -> 16 kHz resampling (~0.3 s of a 4-min song). The
      * reference resamples the level-normalised signal; resampling is linear, so audio16k times the level gain is the
      * same signal up to float rounding.
      */

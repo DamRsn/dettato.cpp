@@ -2,10 +2,10 @@
 
 // Run-time x86 feature checks for the host loops that have an FMA / AVX2 / F16C version picked at run time.
 //
-// GCC and Clang answer them with __builtin_cpu_supports, whose CPU table lives in libgcc or compiler-rt. clang-cl (Clang
-// with the MSVC ABI, which is how NeuralNote builds this library) links neither, so there the same bits come from cpuid
-// and xgetbv. MSVC's cl compiles none of the dispatched loops, and they are all x86, so nothing is defined for cl or
-// for other CPUs.
+// GCC and Clang answer them with __builtin_cpu_supports, whose CPU table lives in libgcc or compiler-rt. clang-cl
+// (Clang with the MSVC ABI, which is how NeuralNote builds this library) links neither, so there the same bits come
+// from cpuid and xgetbv. MSVC's cl compiles none of the dispatched loops, and they are all x86, so nothing is defined
+// for cl or for other CPUs.
 
 #if defined(_MSC_VER) && defined(__clang__) && (defined(_M_X64) || defined(_M_IX86))
 #include <intrin.h>

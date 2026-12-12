@@ -1,9 +1,10 @@
 #pragma once
 
-// The grouper network (dettato/grouper/model.py NoteNet) as a ggml graph over a batch of B windows of N notes (N padded,
-// masked). The CPU prepares the front end and the per-note readers' inputs (front.hpp); the graph runs LaneFront (stem
-// conv, occupancy conv, 6 LBlocks, 2 LanePitchAttn, the read at each note), the HDemix / Prof / feat / s15 MLPs, the
-// pitch embedding, ln_in, 7 transformer blocks with rotary positions on onset time, ln_out and the note heads.
+// The grouper network (dettato/grouper/model.py NoteNet) as a ggml graph over a batch of B windows of N notes (N
+// padded, masked). The CPU prepares the front end and the per-note readers' inputs (front.hpp); the graph runs
+// LaneFront (stem conv, occupancy conv, 6 LBlocks, 2 LanePitchAttn, the read at each note), the HDemix / Prof / feat /
+// s15 MLPs, the pitch embedding, ln_in, 7 transformer blocks with rotary positions on onset time,
+// ln_out and the note heads.
 //
 // Layout: LaneFront runs channels-last, ne [C, lane, frame, window]; note tensors are ne [d, note, window].
 
@@ -67,10 +68,11 @@ public:
     /** Sizes every input for B windows of N notes and Tf 10 ms frames (zeroed). */
     void resize(Inputs& in, int B, int N, int Tf, const GroupFront& fr) const;
     /**
-     * Fills window slot b from one window: its nr note rows (nr, 12) and dequantised taps (nr, nTaps, tapDim) (rows nr..N
-     * become collate's padding: zeros, pitch 60, masked), its front end X (channels, Tf, bins) (copied unless it already is
-     * slot b of in.X) and P (extBins, Tf). Computes HDemix.raw, Prof's input, the rasters and read rows, the note scalars,
-     * the standardised s15 taps, the rotary tables and the key mask. Slots are independent (callable from threads).
+     * Fills window slot b from one window: its nr note rows (nr, 12) and dequantised taps (nr, nTaps, tapDim) (rows
+     * nr..N become collate's padding: zeros, pitch 60, masked), its front end X (channels, Tf, bins) (copied unless it
+     * already is slot b of in.X) and P (extBins, Tf). Computes HDemix.raw, Prof's input, the rasters and read rows, the
+     * note scalars, the standardised s15 taps, the rotary tables and the key mask. Slots are independent
+     * (callable from threads).
      */
     void fillSlot(Inputs& in,
                   int b,

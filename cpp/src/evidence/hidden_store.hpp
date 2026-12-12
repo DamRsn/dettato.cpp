@@ -21,23 +21,23 @@ struct DecodeThresholds {
 /**
  * The hidden-state tap of the transcriber's first pass, kept only where the evidence vectors read it.
  *
- * What the evidence needs (features.py transcribe_with_evidence + gather_hidden), per decoded note on lane L from frame A
- * to frame B (exclusive):
+ * What the evidence needs (features.py transcribe_with_evidence + gather_hidden), per decoded note on lane L from
+ * frame A to frame B (exclusive):
  *   at   = H[A, L]
  *   mean = (cs[B, L] - cs[A, L]) / (B - A),  cs[t] = float32(sum_{t' < t} H[t']) (torch's CPU cumsum: a float64 running
  *          sum, rounded to float32 per frame), all in float32 as torch computes it.
- * So the store keeps, per lane, H at the frames that can be an A, and cs at the frames that can be an A or a B. It needs
- * every frame of every lane once (for the running sums), but only while that frame is being averaged:
+ * So the store keeps, per lane, H at the frames that can be an A, and cs at the frames that can be an A or a B. It
+ * needs every frame of every lane once (for the running sums), but only while that frame is being averaged:
  *
  * 1. window(): each window's (C, lane, frame) block is added, times its Hann weight, into a ring of float32 frames that
  *    covers the frames not yet final (Transcriber.run's buf[a:b] += v * w, in float32 instead of float16).
  * 2. framesFinal(): a frame t whose map rows up to t + m + 3 are final is normalised (H = acc / max(wsum, 1e-6)), its
- *    candidate flags are evaluated from the maps, H / cs are stored where flagged, the per-lane float64 sums advance, and
- *    the ring slot is released.
+ *    candidate flags are evaluated from the maps, H / cs are stored where flagged, the per-lane float64 sums advance,
+ *    and the ring slot is released.
  *
  * Which frames can be A or B (decode.py `decode` and core.py `notes`, for a note of voice v on lane l; th_v = on_th or
- * v2_th; a "peak" is decode's _peaks: p >= th, p > the previous frame, p >= the next (-1 beyond the song); all comparisons
- * in float32 as decode makes them):
+ * v2_th; a "peak" is decode's _peaks: p >= th, p > the previous frame, p >= the next (-1 beyond the song); all
+ * comparisons in float32 as decode makes them):
  *
  *   t0 = the note's onset: an onset peak of voice v (NMS only removes peaks). u0 = t0 + refine, |refine| <= 0.5.
  *   onset = u0 * hop, A = clip(round(onset / hop), 0, T - 1). round() of a value within 0.5 (+ the float error of
@@ -45,36 +45,40 @@ struct DecodeThresholds {
  *
  *   The end u1 is one of (decode.py):
  *    (1) e_off + refine(off): e_off an offset peak of voice v, e_off <= min(e_fr, nxt);
- *    (2) e_fr - 0.5: e_fr the first t >= t0 + 1 with run[t] (fr_v[t] < fr_th and, unless t = T - 1, fr_v[t + 1] < fr_th),
- *        or T when there is none; taken when e_fr <= nxt;
- *    (3) nxt + refine(on, nxt): nxt the next kept onset of the lane (an onset peak), taken when nxt < e_fr (so nxt < T).
- *   offset = max(u1 * hop, u0 * hop + min_dur) with min_dur = 1 frame, B = clip(round(offset / hop), A + 1, T). With the
- *   same rounding argument, u = B - 1 (the note's last frame) is:
+ *    (2) e_fr - 0.5: e_fr the first t >= t0 + 1 with run[t] (fr_v[t] < fr_th and, unless t = T - 1,
+ *        fr_v[t + 1] < fr_th), or T when there is none; taken when e_fr <= nxt;
+ *    (3) nxt + refine(on, nxt): nxt the next kept onset of the lane (an onset peak), taken when nxt < e_fr
+ *        (so nxt < T).
+ *   offset = max(u1 * hop, u0 * hop + min_dur) with min_dur = 1 frame, B = clip(round(offset / hop), A + 1, T).
+ *   With the same rounding argument, u = B - 1 (the note's last frame) is:
  *    - from (1): B in {e_off - 1, e_off, e_off + 1}  -> an offset peak in [u, u + 2];
- *    - from (2): B in {e_fr - 1, e_fr}               -> run[e_fr] for an e_fr in [u + 1, u + 2], or (e_fr = T) u >= T - 2;
+ *    - from (2): B in {e_fr - 1, e_fr}               -> run[e_fr] for an e_fr in [u + 1, u + 2],
+ *                                                       or (e_fr = T) u >= T - 2;
  *    - from (3): B in {nxt - 1, nxt, nxt + 1}        -> an onset peak in [u, u + 2];
  *    - from min_dur: round(u0 + 1) in {t0, t0 + 1, t0 + 2}, and from the clip B = A + 1 (u = A)
  *                                                    -> an onset peak in [u - 1, u + 1];
  *    - from the clip B = T                           -> u = T - 1.
- *   And u is a frame of the note, so (the frame argument) on_v >= th_v or fr_v >= fr_th at some frame in [u - 1, u + 1]:
+ *   And u is a frame of the note, so (the frame argument) on_v >= th_v or fr_v >= fr_th at some frame in
+ *   [u - 1, u + 1]:
  *
- *   The frame argument: every frame t in [A, B) has on_v >= th_v or fr_v >= fr_th within [t - 1, t + 1]. For t <= t0 + 1 it
- *   is the onset (A >= t0 - 1). For t >= t0 + 2: by the cases above B - 1 <= max(e_fr, t0 + 1) ((1): B - 1 <= e_off <= e_fr;
- *   (2): B - 1 <= e_fr - 1; (3): B - 1 <= nxt < e_fr; min_dur / clip: <= t0 + 1). If t < e_fr, run[t] is false: fr_v[t]
- *   >= fr_th or fr_v[t + 1] >= fr_th (t < T - 1), fr_v[t] >= fr_th (t = T - 1). If t = e_fr (only in case (1)), e_fr - 1 >=
- *   t0 + 1 has run false while fr_v[e_fr] < fr_th, so fr_v[e_fr - 1] >= fr_th.
+ *   The frame argument: every frame t in [A, B) has on_v >= th_v or fr_v >= fr_th within [t - 1, t + 1].
+ *   For t <= t0 + 1 it is the onset (A >= t0 - 1). For t >= t0 + 2: by the cases above B - 1 <= max(e_fr, t0 + 1)
+ *   ((1): B - 1 <= e_off <= e_fr; (2): B - 1 <= e_fr - 1; (3): B - 1 <= nxt < e_fr; min_dur / clip: <= t0 + 1).
+ *   If t < e_fr, run[t] is false: fr_v[t] >= fr_th or fr_v[t + 1] >= fr_th (t < T - 1), fr_v[t] >= fr_th (t = T - 1).
+ *   If t = e_fr (only in case (1)), e_fr - 1 >= t0 + 1 has run false while fr_v[e_fr] < fr_th,
+ *   so fr_v[e_fr - 1] >= fr_th.
  *
  * Hence, with every interval widened by a margin of m frames (default 0: the bounds above are exact; EvidenceRepairer
  * counts the notes the store misses and logs a warning on any):
- *   candA(t)    = an onset peak of either voice in [t - 1 - m, t + 1 + m]                           -> keep H[t] and cs[t]
+ *   candA(t)    = an onset peak of either voice in [t - 1 - m, t + 1 + m]                   -> keep H[t] and cs[t]
  *   candLast(u) = for some voice v: (on_v >= th_v or fr_v >= fr_th somewhere in [u - 1 - m, u + 1 + m]) and
- *                 (an offset peak in [u - m, u + 2 + m], or an onset peak in [u - 1 - m, u + 2 + m], or run[e] for an e in
- *                  [u + 1 - m, u + 2 + m], or u >= T - 2 - m)                                     -> keep cs[u + 1]
+ *                 (an offset peak in [u - m, u + 2 + m], or an onset peak in [u - 1 - m, u + 2 + m],
+ *                  or run[e] for an e in [u + 1 - m, u + 2 + m], or u >= T - 2 - m)         -> keep cs[u + 1]
  * Frames outside [0, T) have no peaks, no run and nothing above threshold.
  *
- * Memory: the ring (the frames a batch of windows spans beyond the finalised ones, ~500 frames x 88 x 368 floats for batch
- * 2, independent of the song's length; freed after the pass) plus the kept vectors, which grow with the number of notes,
- * not with their lengths.
+ * Memory: the ring (the frames a batch of windows spans beyond the finalised ones, ~500 frames x 88 x 368 floats for
+ * batch 2, independent of the song's length; freed after the pass) plus the kept vectors, which grow with the number
+ * of notes, not with their lengths.
  */
 class HiddenStore final : public TapSink
 {

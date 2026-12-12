@@ -45,8 +45,8 @@ DrumGru::DrumGru(const ModelFile& mf, const std::string& name)
 namespace
 {
     /**
-     * exp(x) for x in float32's range, branch free so the gate loops vectorise: x = n ln2 + r, |r| <= ln2 / 2, a degree-6
-     * polynomial for exp(r) (Cephes expf, ~1 ulp), times 2^n built in the exponent bits.
+     * exp(x) for x in float32's range, branch free so the gate loops vectorise: x = n ln2 + r, |r| <= ln2 / 2, a
+     * degree-6 polynomial for exp(r) (Cephes expf, ~1 ulp), times 2^n built in the exponent bits.
      */
     inline float expApprox(float x)
     {
@@ -181,7 +181,8 @@ namespace
                             acc[j] += wr[j] * hk;
                         }
                     }
-                    // the graph version's ops: r, z = sigmoid(gi + W h) (b_hr, b_hz in gi); n = tanh(gi_n + r (W_n h + b_hn))
+                    // the graph version's ops: r, z = sigmoid(gi + W h) (b_hr, b_hz in gi);
+                    // n = tanh(gi_n + r (W_n h + b_hn))
                     for (int j = 0; j < m; j++) {
                         r[j] = 1.0f / (1.0f + expApprox(-(g[j] + acc[j])));
                     }

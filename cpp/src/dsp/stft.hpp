@@ -7,8 +7,8 @@ namespace dtt
 {
 
 /**
- * Power spectrum frames, as torch.stft(x, n_fft, hop, window=win, center=True, pad_mode="constant") |.|^2 computes them:
- * frame t is centred on sample t * hop, with zeros outside the signal.
+ * Power spectrum frames, as torch.stft(x, n_fft, hop, window=win, center=True, pad_mode="constant") |.|^2 computes
+ * them: frame t is centred on sample t * hop, with zeros outside the signal.
  */
 class PowerStft
 {

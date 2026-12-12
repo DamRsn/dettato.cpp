@@ -53,8 +53,8 @@ namespace
     }
 
     /**
-     * Self-attention over the whole sequence, content only: qkv [3 * da, N] (q | k | v, each heads x D) -> [da, N]. Flash
-     * attention: the N x N scores are never stored.
+     * Self-attention over the whole sequence, content only: qkv [3 * da, N] (q | k | v, each heads x D) -> [da, N].
+     * Flash attention: the N x N scores are never stored.
      */
     ggml_tensor* songAttention(ggml_context* ctx, ggml_tensor* qkv, int heads)
     {
@@ -81,8 +81,8 @@ namespace
     }
 
     /**
-     * nn.GroupNorm(G, C) + affine on a contiguous [F, T, C, 1] tensor (torch (1, C, T, F)): statistics over each group's
-     * channels and the whole (T, F) plane, two passes (the mean, then the mean square of x - mean).
+     * nn.GroupNorm(G, C) + affine on a contiguous [F, T, C, 1] tensor (torch (1, C, T, F)): statistics over each
+     * group's channels and the whole (T, F) plane, two passes (the mean, then the mean square of x - mean).
      *
      * ggml_group_norm computes the same, but its kernels parallelise over the groups only (4 workgroups on Vulkan, 4
      * threads on the CPU) for groups of ~17M values on a 4-min song. Here the sums are row reductions that parallelise
@@ -261,8 +261,8 @@ namespace
 
 // ----------------------------------------------------------------------------------------------------------- graphs
 /**
- * Builds and runs one graph at a time on the backend, one compute buffer reused (grown when needed) across the graphs of
- * a call. A Session is the exclusive use of both for one graph (build, compute, read back): threads take turns.
+ * Builds and runs one graph at a time on the backend, one compute buffer reused (grown when needed) across the graphs
+ * of a call. A Session is the exclusive use of both for one graph (build, compute, read back): threads take turns.
  */
 class DrumNets::Exec
 {
@@ -318,8 +318,8 @@ public:
         const std::string bad = mBe.firstUnsupportedOp(mGraph);
         DTT_CHECK(bad.empty(), "%s cannot run %s: %s", mBe.name().c_str(), what, bad.c_str());
         if (!ggml_gallocr_alloc_graph(mAlloc, mGraph)) {
-            // a failed reserve leaves the allocator with no buffer but the failed graph's assignments: a later graph that
-            // fits them would be placed in a null buffer. Start over with a fresh allocator.
+            // a failed reserve leaves the allocator with no buffer but the failed graph's assignments: a later graph
+            // that fits them would be placed in a null buffer. Start over with a fresh allocator.
             ggml_gallocr_free(mAlloc);
             mAlloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get()));
             throw Failure(format(
@@ -728,7 +728,8 @@ void DrumNets::trunk(Exec& ex,
 
 ggml_tensor* DrumNets::cqConv(ggml_context* ctx, const Expert& w, int i, ggml_tensor* x) const
 {
-    // (pad, stride) per conv along (F, T): c1 (5, 7) pad (2, 3); c2 (3, 5) stride (2, 1) pad (1, 2); c3 (3, 5) pad (1, 2)
+    // (pad, stride) per conv along (F, T): c1 (5, 7) pad (2, 3); c2 (3, 5) stride (2, 1) pad (1, 2);
+    // c3 (3, 5) pad (1, 2)
     static const int s1[3] = {1, 2, 1}, pf[3] = {3, 2, 2}, pt[3] = {2, 1, 1};
     x = ggml_conv_2d_direct(ctx, w.c_w[i], x, 1, s1[i], pf[i], pt[i], 1, 1);
     return ggml_add(ctx, x, chan(ctx, w.c_b[i]));
@@ -807,7 +808,8 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
                 ex.output(rs2);
                 ex.compute("the drum cq branch statistics");
                 const auto r1 = Exec::get(rs), r2 = Exec::get(rs2);
-                // the window's own frames: feature frames [2 u0, 2 u1) for layer 0, frames [u0, u1) at half rate after it
+                // the window's own frames: feature frames [2 u0, 2 u1) for layer 0,
+                // frames [u0, u1) at half rate after it
                 const int frames = static_cast<int>(r1.size() / C);
                 const int k0 = pass == 0 ? 2 * u0 - fa : u0 - fa / 2, k1 = pass == 0 ? 2 * u1 - fa : u1 - fa / 2;
                 DTT_CHECK(k0 >= 0 && k1 <= frames, "cq window bookkeeping");
@@ -874,7 +876,8 @@ float DrumNets::expert(Exec& ex,
     std::vector<float> h0, z0, v0;
     trunk(ex, w.base, c, N, h0, z0, v0, tm);
 
-    // CQBranch input: level-free (minus the mean over the whole song, / 4), stacked with itself shifted up 14 and 24 bands
+    // CQBranch input: level-free (minus the mean over the whole song, / 4),
+    // stacked with itself shifted up 14 and 24 bands
     const int Fq = mNCq;
     std::vector<float> cqin(static_cast<size_t>(3) * T * Fq), sz0(z0.size());
     {

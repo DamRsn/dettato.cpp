@@ -87,13 +87,13 @@ int main(int argc, char** argv)
                 tr.net().hidden(hidden);
             }
             const double t_r = ms(t);
-            std::printf(
-                "batch of %d windows: hcqt %.1f ms (CPU, 1 thread), network %.1f ms, readback %.1f ms -> %.1f ms/window\n",
-                B,
-                t_h,
-                t_n,
-                t_r,
-                (t_h + t_n + t_r) / B);
+            std::printf("batch of %d windows: hcqt %.1f ms (CPU, 1 thread), network %.1f ms, "
+                        "readback %.1f ms -> %.1f ms/window\n",
+                        B,
+                        t_h,
+                        t_n,
+                        t_r,
+                        (t_h + t_n + t_r) / B);
         }
 
         NullSink sink;

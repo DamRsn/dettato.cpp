@@ -46,8 +46,9 @@ namespace
     }
 } // namespace
 
-// sleef src/libm/sleefsimdsp.c xexpf with vmla = fused multiply-add (helperavx2.h); constants cast from the same literals.
-// FMA(x, y, z) must be a correctly rounded fused multiply-add: a hardware instruction or std::fma give identical results.
+// sleef src/libm/sleefsimdsp.c xexpf with vmla = fused multiply-add (helperavx2.h); constants cast from the same
+// literals. FMA(x, y, z) must be a correctly rounded fused multiply-add:
+// a hardware instruction or std::fma give identical results.
 #define DTT_SLEEF_EXPF_BODY(FMA)                                                                                       \
     const int q = static_cast<int>(                                                                                    \
         std::nearbyint(d * static_cast<float>(1.442695040888963407359924681001892137426645954152985934135449406931))); \
@@ -107,7 +108,8 @@ void softmaxRow(const float* x, int n, float* out)
     for (int i = 0; i < n; i++) {
         out[i] = sleefExpF(x[i] - mx);
     }
-    // vec::reduce_all with 8 lanes: lane sums, the partial tail into the first lanes, then (l0+l4 + l2+l6) + (l1+l5 + l3+l7)
+    // vec::reduce_all with 8 lanes: lane sums, the partial tail into the first lanes,
+    // then (l0+l4 + l2+l6) + (l1+l5 + l3+l7)
     float s;
     if (n < 8) {
         s = out[0];
@@ -166,8 +168,8 @@ void candidates(const float* logits,
                 std::vector<Cand>& out)
 {
     const std::vector<float>&dur_cent = net.durCent(), &dur_W = net.durW(), &dr_exp = net.drExp();
-    // torch.sigmoid of the contiguous (1, n) keep logits runs vectorised (SLEEF exp) over 16-element blocks and scalar (libm)
-    // on the n % 16 left; the insertion probabilities are a strided view, so all scalar
+    // torch.sigmoid of the contiguous (1, n) keep logits runs vectorised (SLEEF exp) over 16-element blocks and scalar
+    // (libm) on the n % 16 left; the insertion probabilities are a strided view, so all scalar
     const int n_vec = n / 16 * 16;
     using N = RepairerNet;
     constexpr float DON_STEP = 0.005f, DON_MAX = 0.5f, INS_T_STEP = 0.01f, INS_T_MIN = -1.0f;

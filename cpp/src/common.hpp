@@ -39,7 +39,8 @@ inline std::string
     return s;
 }
 
-/** CPU threads when the caller did not choose: the physical performance cores this process may use (cpu_threads.cpp). */
+/** CPU threads when the caller did not choose: the physical performance cores this process may use
+ *  (cpu_threads.cpp). */
 int defaultThreadCount();
 
 #define DTT_CHECK(cond, ...)                                                                                           \

@@ -181,8 +181,8 @@ void GroupFront::hdemixRaw(const float* P, int T, const float* notes, const uint
             w[i * H + h] = mPi[h] * ((mask[i] ? 1.0f : 0.0f) * valid[i * H + h]);
         }
     }
-    // occupancy: every note's claim scattered at its onset and removed at its end (in note order, as scatter_add), then a
-    // cumulative sum over time (float64 accumulation, float32 values, as torch.cumsum on the CPU)
+    // occupancy: every note's claim scattered at its onset and removed at its end (in note order, as scatter_add), then
+    // a cumulative sum over time (float64 accumulation, float32 values, as torch.cumsum on the CPU)
     std::vector<float> O(static_cast<size_t>(NE) * T1, 0.0f);
     for (int i = 0; i < N * H; i++) {
         O[static_cast<size_t>(bins[i]) * T1 + f_on[i / H]] += w[i];

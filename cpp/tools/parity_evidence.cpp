@@ -8,8 +8,8 @@
 //            candidates from the reference logits, edits / apply from the reference candidates (all exact)
 //   model    the network on the reference batches: one window's host features and outputs, then every window's
 //            outputs and what candidates / apply make of them
-//   full     the C++ transcriber's pass 1 with the evidence sink, then repair(): notes, evidence, repaired notes, against
-//            the f32-accumulation variant (exact on the CPU) and the package's float16 one (reported)
+//   full     the C++ transcriber's pass 1 with the evidence sink, then repair(): notes, evidence, repaired notes,
+//            against the f32-accumulation variant (exact on the CPU) and the package's float16 one (reported)
 // Exit status 0 when every check passes. --report: print the comparisons without failing on them (the GPU runs).
 
 #include <algorithm>
@@ -203,7 +203,8 @@ void batch(const std::vector<InNote>& k,
     }
 }
 
-/** Counts candidate differences: (kept notes, insertions) with a different onset / end / pitch, and the max score diff. */
+/** Counts candidate differences: (kept notes, insertions) with a different onset / end / pitch,
+ *  and the max score diff. */
 struct CandDiff {
     size_t n = 0, kept_diff = 0, ins_diff = 0;
     double score_max = 0;
@@ -224,9 +225,9 @@ CandDiff diffCands(const std::vector<Cand>& a, const std::vector<Cand>& b, int n
 }
 
 /**
- * Compares repaired notes with a reference variant. Prints, for a one-to-one matching on (pitch, inserted): exact, within
- * 1 ms (onset and end; small numeric shifts), onset within 1 ms but a different end, onset within 30 ms, unmatched.
- * Returns the number of notes not matched exactly.
+ * Compares repaired notes with a reference variant. Prints, for a one-to-one matching on (pitch, inserted): exact,
+ * within 1 ms (onset and end; small numeric shifts), onset within 1 ms but a different end, onset within 30 ms,
+ * unmatched. Returns the number of notes not matched exactly.
  */
 size_t compareRepaired(const std::vector<RepairedNote>& ours,
                        const RepairInfo& info,
@@ -403,14 +404,14 @@ int main(int argc, char** argv)
                         }
                     }
                 }
-                std::printf(
-                    "  evidence assembly (f%s)    map / log-spread numbers differing %zu of %zu, int8 steps differing %zu of %zu  %s\n",
-                    v,
-                    bad_map,
-                    N * N_MAP,
-                    bad_q,
-                    N * 2 * C_H,
-                    bad_map + bad_q == 0 ? "ok" : "FAIL");
+                std::printf("  evidence assembly (f%s)    map / log-spread numbers differing %zu of %zu, "
+                            "int8 steps differing %zu of %zu  %s\n",
+                            v,
+                            bad_map,
+                            N * N_MAP,
+                            bad_q,
+                            N * 2 * C_H,
+                            bad_map + bad_q == 0 ? "ok" : "FAIL");
                 check(bad_map + bad_q == 0, "_std_q / assembly not exact");
             }
             // input_notes
@@ -507,14 +508,14 @@ int main(int argc, char** argv)
                     addEdits(w, c, e_ours);
                     row += n;
                 }
-                std::printf(
-                    "  candidates from %s logits  %zu: kept notes differing %zu, insertions differing %zu, max d_score %.2e  %s\n",
-                    v,
-                    tot,
-                    kd,
-                    id,
-                    smax,
-                    kd + id == 0 ? "ok" : "FAIL");
+                std::printf("  candidates from %s logits  %zu: kept notes differing %zu, insertions differing %zu, "
+                            "max d_score %.2e  %s\n",
+                            v,
+                            tot,
+                            kd,
+                            id,
+                            smax,
+                            kd + id == 0 ? "ok" : "FAIL");
                 check(kd + id == 0, "candidates from reference logits");
                 // edits arrays from the reference candidates
                 const auto pk = R.get(std::string(v) + "_edit_pk"), eon = R.get(std::string(v) + "_edit_on"),
@@ -543,7 +544,8 @@ int main(int argc, char** argv)
                     compareRepaired(out2, info, R, v, (std::string("apply (") + v + " logits)").c_str());
                 check(bad2 == 0, "apply from candidates of the reference logits");
             }
-            // what the float16 accumulation changes in Python itself: the f32 variant's repaired notes against the package's
+            // what the float16 accumulation changes in Python itself:
+            // the f32 variant's repaired notes against the package's
             {
                 const auto on = R.get("f32_rep_onset"), off = R.get("f32_rep_offset"), p = R.get("f32_rep_pitch"),
                            ins = R.get("f32_rep_inserted"), sc = R.get("f32_rep_score");
@@ -585,12 +587,12 @@ int main(int argc, char** argv)
                 for (size_t i = 0; i < mf31.size(); i++) {
                     mbad += mf31[i] != static_cast<float>(mref.data[i]);
                 }
-                std::printf(
-                    "  spans / map_evidence       (reference maps) spans differing %zu, map numbers differing %zu of %zu  %s\n",
-                    sbad,
-                    mbad,
-                    mf31.size(),
-                    sbad + mbad == 0 ? "ok" : "FAIL");
+                std::printf("  spans / map_evidence       (reference maps) spans differing %zu, "
+                            "map numbers differing %zu of %zu  %s\n",
+                            sbad,
+                            mbad,
+                            mf31.size(),
+                            sbad + mbad == 0 ? "ok" : "FAIL");
                 check(sbad + mbad == 0, "spans / map_evidence on the reference maps");
             }
         }
@@ -702,8 +704,8 @@ int main(int argc, char** argv)
                 const double dt = now_s() - t0;
                 const auto& st = net.stats();
                 std::printf(
-                    "  %s: all %zu windows: %.3f s (graph builds %d: %.3f s, host features %.3f s, compute %.3f s; max compute "
-                    "buffer %.1f MB, %d nodes)\n",
+                    "  %s: all %zu windows: %.3f s (graph builds %d: %.3f s, host features %.3f s, compute %.3f s; max "
+                    "compute buffer %.1f MB, %d nodes)\n",
                     v.c_str(),
                     wv.size(),
                     dt,
@@ -717,14 +719,14 @@ int main(int argc, char** argv)
                 tensor(v + ": all windows don", don, R.get(v + "_out_don"));
                 tensor(v + ": all windows dur", dur, R.get(v + "_out_dur"));
                 tensor(v + ": all windows ins", ins, R.get(v + "_out_ins"));
-                std::printf(
-                    "  %s: candidates            %zu: kept notes differing %zu, insertions differing %zu, max d_score %.2e  %s\n",
-                    v.c_str(),
-                    tot,
-                    kd,
-                    id,
-                    smax,
-                    kd + id == 0 ? "ok" : "DIFFER");
+                std::printf("  %s: candidates            %zu: kept notes differing %zu, insertions differing %zu, "
+                            "max d_score %.2e  %s\n",
+                            v.c_str(),
+                            tot,
+                            kd,
+                            id,
+                            smax,
+                            kd + id == 0 ? "ok" : "DIFFER");
                 check(kd + id == 0, "candidates from our logits");
                 RepairInfo info;
                 const auto out = applyEdits(kref, e, keep_th, insert_th, &info);
@@ -751,8 +753,8 @@ int main(int argc, char** argv)
                         hst.accum_s,
                         hst.final_s);
             std::printf(
-                "  sink memory: ring %zu frames = %.1f MB (freed after the pass); kept %zu H + %zu cs vectors = %.1f MB; sums + "
-                "flags %.1f MB  (the whole song's tap: %.1f MB f32)\n",
+                "  sink memory: ring %zu frames = %.1f MB (freed after the pass); kept %zu H + %zu cs vectors = %.1f "
+                "MB; sums + flags %.1f MB  (the whole song's tap: %.1f MB f32)\n",
                 hst.ring_frames,
                 hst.ring_bytes / 1e6,
                 hst.n_hidden,
@@ -760,8 +762,8 @@ int main(int argc, char** argv)
                 hst.store_bytes / 1e6,
                 hst.sums_bytes / 1e6,
                 static_cast<double>(maps.T) * maps.L * C_H * 4 / 1e6);
-            // the transcriber's notes: same pitch / voice in the same order, times within 0.1 ms (the transcriber's own parity
-            // criterion), and the same frames A / B and the same rounded repairer inputs
+            // the transcriber's notes: same pitch / voice in the same order, times within 0.1 ms (the transcriber's own
+            // parity criterion), and the same frames A / B and the same rounded repairer inputs
             size_t nbad = notes.size() != tnotes.size();
             double d_on = 0, d_off = 0, d_conf = 0;
             for (size_t i = 0; i < std::min(notes.size(), tnotes.size()); i++) {
@@ -772,15 +774,15 @@ int main(int argc, char** argv)
                         || std::abs(notes[i].onset - tnotes[i].onset) > 1e-4
                         || std::abs(notes[i].offset - tnotes[i].offset) > 1e-4;
             }
-            std::printf(
-                "  transcriber notes          ours %zu, ref %zu, differing %zu (max d_onset %.2e s, d_offset %.2e s, d_conf %.2e)  %s\n",
-                notes.size(),
-                tnotes.size(),
-                nbad,
-                d_on,
-                d_off,
-                d_conf,
-                nbad == 0 ? "ok" : "DIFFER");
+            std::printf("  transcriber notes          ours %zu, ref %zu, "
+                        "differing %zu (max d_onset %.2e s, d_offset %.2e s, d_conf %.2e)  %s\n",
+                        notes.size(),
+                        tnotes.size(),
+                        nbad,
+                        d_on,
+                        d_off,
+                        d_conf,
+                        nbad == 0 ? "ok" : "DIFFER");
             check(nbad == 0, "transcriber notes");
             if (nbad == 0) {
                 const auto sp = noteSpans(notes, maps.T);
@@ -814,10 +816,10 @@ int main(int argc, char** argv)
                 }
                 tensor("at  vs f32 accumulation", g.at, R.get("at32"));
                 {
-                    // Python's mean is (cs[B] - cs[A]) / (B - A) of float32-rounded float64 prefix sums over the whole song: a
-                    // difference in the sums below what float32 resolves at that magnitude can flip a rounding, so the two
-                    // means may differ by up to (ulp(cs[A]) + ulp(cs[B])) / (B - A), plus the hidden states' own difference
-                    // (twice the largest |at - at32|). Every element must be within that bound.
+                    // Python's mean is (cs[B] - cs[A]) / (B - A) of float32-rounded float64 prefix sums over the whole
+                    // song: a difference in the sums below what float32 resolves at that magnitude can flip a rounding,
+                    // so the two means may differ by up to (ulp(cs[A]) + ulp(cs[B])) / (B - A), plus the hidden states'
+                    // own difference (twice the largest |at - at32|). Every element must be within that bound.
                     const auto mref = R.get("mean32"), aref = R.get("at32");
                     double at_max = 0;
                     for (size_t i = 0; i < aref.size(); i++) {
@@ -849,8 +851,9 @@ int main(int argc, char** argv)
                     double mx;
                     const double r = relL2(g.mean.data(), mref.data.data(), mref.size(), &mx);
                     std::printf(
-                        "  %-26s rel_l2 %.3e  max_abs %.3e; %zu elements beyond the hidden states' own difference (%.2e), all "
-                        "within the float32 cumsum granularity (largest %.2e)? violations %zu, worst d / bound %.2f  %s\n",
+                        "  %-26s rel_l2 %.3e  max_abs %.3e; %zu elements beyond the hidden states' own difference "
+                        "(%.2e), all within the float32 cumsum granularity (largest %.2e)? violations %zu, "
+                        "worst d / bound %.2f  %s\n",
                         "mean vs f32 accumulation",
                         r,
                         mx,
@@ -885,9 +888,9 @@ int main(int argc, char** argv)
                 };
                 size_t nm, nq, na;
                 {
-                    // the evidence is quantised: the int8 steps may differ by at most 1, the 31 float16 map numbers (inputs
-                    // equal to ~3e-6) by at most one f16 step; the two float16 log-spreads move with their vectors:
-                    // |d log sd| <= ||d x|| / (sqrt(368) sd) to first order, plus one f16 step
+                    // the evidence is quantised: the int8 steps may differ by at most 1, the 31 float16 map numbers
+                    // (inputs equal to ~3e-6) by at most one f16 step; the two float16 log-spreads move with their
+                    // vectors: |d log sd| <= ||d x|| / (sqrt(368) sd) to first order, plus one f16 step
                     int max_step = 0;
                     double max_f16 = 0, spread_worst = 0, spread_max = 0;
                     const auto aref = R.get("at32"), mref = R.get("mean32");
@@ -937,8 +940,8 @@ int main(int argc, char** argv)
                     }
                     const bool ok = max_step <= 1 && max_f16 <= 1.0 + 1e-9 && spread_worst <= 1.0;
                     std::printf(
-                        "  evidence steps             largest int8 difference %d step(s), largest map-number difference %.2f f16 "
-                        "step(s), log-spreads: largest |d| %.2e, worst d / bound %.2f  %s\n",
+                        "  evidence steps             largest int8 difference %d step(s), largest map-number "
+                        "difference %.2f f16 step(s), log-spreads: largest |d| %.2e, worst d / bound %.2f  %s\n",
                         max_step,
                         max_f16,
                         spread_max,
@@ -947,25 +950,25 @@ int main(int argc, char** argv)
                     check(ok, "evidence differs by more than its inputs explain");
                 }
                 evdiff(ev, ev32f, &nm, &nq, &na);
-                std::printf(
-                    "  evidence vs f32 variant    map numbers differing %zu of %zu, int8 steps differing %zu of %zu (notes with any: %zu)\n",
-                    nm,
-                    N * N_MAP,
-                    nq,
-                    N * 2 * C_H,
-                    na);
+                std::printf("  evidence vs f32 variant    map numbers differing %zu of %zu, "
+                            "int8 steps differing %zu of %zu (notes with any: %zu)\n",
+                            nm,
+                            N * N_MAP,
+                            nq,
+                            N * 2 * C_H,
+                            na);
                 evdiff(ev, ev16f, &nm, &nq, &na);
-                std::printf(
-                    "  evidence vs f16 (package)  map numbers differing %zu, int8 steps differing %zu (notes with any: %zu)\n",
-                    nm,
-                    nq,
-                    na);
+                std::printf("  evidence vs f16 (package)  map numbers differing %zu, "
+                            "int8 steps differing %zu (notes with any: %zu)\n",
+                            nm,
+                            nq,
+                            na);
                 evdiff(ev32f, ev16f, &nm, &nq, &na);
-                std::printf(
-                    "  python f32 vs f16 itself   map numbers differing %zu, int8 steps differing %zu (notes with any: %zu)\n",
-                    nm,
-                    nq,
-                    na);
+                std::printf("  python f32 vs f16 itself   map numbers differing %zu, "
+                            "int8 steps differing %zu (notes with any: %zu)\n",
+                            nm,
+                            nq,
+                            na);
                 {
                     double mx;
                     const double r = relL2(ev.data(), ev32.data.data(), ev32.size(), &mx);
@@ -983,8 +986,8 @@ int main(int argc, char** argv)
             const auto& st = rep.net().stats();
             const auto& tm = rep.lastTiming();
             std::printf(
-                "  repair(): %.3f s = evidence %.3f s + network %.3f s (%d graph builds %.3f s, host features %.3f s, compute "
-                "%.3f s) + candidates / apply %.3f s; misses %d\n",
+                "  repair(): %.3f s = evidence %.3f s + network %.3f s (%d graph builds %.3f s, host features %.3f s, "
+                "compute %.3f s) + candidates / apply %.3f s; misses %d\n",
                 t_rep,
                 tm.evidence_s,
                 tm.net_s,

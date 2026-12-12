@@ -61,8 +61,8 @@ struct LoadOptions {
     /** Fraction of the weights uploaded, 0..1. */
     std::function<void(float)> on_progress;
     /**
-     * Set to the reason when load() fails (e.g. the operation a device cannot run), or when Auto had to fall back from a
-     * GPU to the CPU; empty otherwise. For logs.
+     * Set to the reason when load() fails (e.g. the operation a device cannot run), or when Auto had to fall back from
+     * a GPU to the CPU; empty otherwise. For logs.
      */
     std::string* error_detail = nullptr;
 };
@@ -84,8 +84,8 @@ struct TranscribeOptions {
     /** Run the drum model. It only runs when the source rate is at least 40 kHz (it reads the 7.8-20 kHz band). */
     bool drums = true;
     /**
-     * Returning true makes transcribe() return Error::Cancelled. Polled before every network call, and on the CPU inside
-     * them too, so it should be cheap. It can be called from a second thread, never from two at once.
+     * Returning true makes transcribe() return Error::Cancelled. Polled before every network call, and on the CPU
+     * inside them too, so it should be cheap. It can be called from a second thread, never from two at once.
      */
     std::function<bool()> should_cancel;
     std::function<void(const Progress&)> on_progress;

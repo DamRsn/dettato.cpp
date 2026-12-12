@@ -3,12 +3,12 @@
 // It reproduces the Python reference bit for bit where the reference is deterministic, which takes some care:
 // - scipy's average linkage (nn_chain + stable sort + label), fcluster(..., "distance") and linear_sum_assignment are
 //   ported line by line, so ties break the same way;
-// - numpy's float32 / float64 matrix products are evaluated in the order OpenBLAS's Haswell kernels use (numpy 2.4 wheels
-//   bundle OpenBLAS 0.3.31): GEMM / SYRK as one fused multiply-add chain per element, GEMV_T and DOT with their lane
-//   splits; sums, means and norms with numpy's pairwise summation;
+// - numpy's float32 / float64 matrix products are evaluated in the order OpenBLAS's Haswell kernels use (numpy 2.4
+//   wheels bundle OpenBLAS 0.3.31): GEMM / SYRK as one fused multiply-add chain per element, GEMV_T and DOT with their
+//   lane splits; sums, means and norms with numpy's pairwise summation;
 // - np.argsort's default (quick)sort on AVX2 machines is Intel's x86-simd-sort, which is not stable: its 64-bit argsort
-//   (bitonic networks <= 256 elements, vectorised quicksort above) is emulated lane by lane, so equal track sizes come out
-//   in the same order;
+//   (bitonic networks <= 256 elements, vectorised quicksort above) is emulated lane by lane, so equal track sizes come
+//   out in the same order;
 // - scipy.special.erf is Cephes' erf, not the C library's.
 // Floating-point contraction is disabled for this file: every fused multiply-add below is an explicit std::fma.
 
@@ -104,8 +104,8 @@ namespace
     }
 
     // ------------------------------------------------------------------------------------------- numpy matmul
-    // numpy 2.4 calls cblas_?syrk for A @ A.T, cblas_?gemm for other matrix products, cblas_?gemv for matrix @ vector and
-    // cblas_?dot when the result is 1 x 1. The orders below are those of OpenBLAS 0.3.31's Haswell kernels.
+    // numpy 2.4 calls cblas_?syrk for A @ A.T, cblas_?gemm for other matrix products, cblas_?gemv for matrix @ vector
+    // and cblas_?dot when the result is 1 x 1. The orders below are those of OpenBLAS 0.3.31's Haswell kernels.
 
     /** One element of DGEMM: a single fused multiply-add chain over k. */
     double ddotChain(const double* a, const double* b, int K)
@@ -119,7 +119,8 @@ namespace
 
     /**
      * All pairs of rows (j >= i) of a (m, K): G[i, j] = G[j, i] = one FMA chain over k, as SSYRK / DSYRK compute each
-     * element. aT is a transposed (K, m) copy; the k-outer loop keeps the per-element order and lets the j loop vectorise.
+     * element. aT is a transposed (K, m) copy; the k-outer loop keeps the per-element order and lets the j loop
+     * vectorise.
      */
     template <typename T>
 #if defined(__GNUC__) || defined(__clang__)
@@ -228,8 +229,9 @@ namespace
     }
 
     /**
-     * One output of cblas_dgemv (Trans, column-major) = OpenBLAS dgemv_t_4.c on Haswell: y[j] = A[j, :] . x for a matrix of
-     * r rows of length K. The kernel used (and so the summation order) depends on the row's place among the r rows.
+     * One output of cblas_dgemv (Trans, column-major) = OpenBLAS dgemv_t_4.c on Haswell: y[j] = A[j, :] . x for a
+     * matrix of r rows of length K. The kernel used (and so the summation order) depends on the row's place among the r
+     * rows.
      */
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((always_inline))
@@ -295,7 +297,8 @@ namespace
     }
 #endif
 
-    /** cblas_dgemv for the rows with rows[j] != 0 (all rows when rows is null); the other outputs are left as they are. */
+    /** cblas_dgemv for the rows with rows[j] != 0 (all rows when rows is null);
+     *  the other outputs are left as they are. */
     void dgemvT(const double* A, int r, int K, const double* x, double* y, const char* rows = nullptr)
     {
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
@@ -688,7 +691,8 @@ namespace
         }
     }
 
-    /** np.argsort(a) (kind "quicksort") as numpy 2.4 runs it on an AVX2 x86-64 CPU (x86-simd-sort), for NaN-free float64. */
+    /** np.argsort(a) (kind "quicksort") as numpy 2.4 runs it on an AVX2 x86-64 CPU (x86-simd-sort),
+     *  for NaN-free float64. */
     std::vector<int64_t> npArgsort(const std::vector<double>& a)
     {
         const int64_t n = static_cast<int64_t>(a.size());

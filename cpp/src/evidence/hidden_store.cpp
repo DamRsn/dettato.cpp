@@ -16,7 +16,8 @@ namespace
     // flags per frame and lane; voice 2 = voice 1 << 1
     enum : uint8_t { PON = 1, POFF = 4, HOT = 16, LOW = 64 };
 
-    /** f(begin, end) over [0, n) split across up to nth threads (each item independent: results do not depend on nth). */
+    /** f(begin, end) over [0, n) split across up to nth threads
+     *  (each item independent: results do not depend on nth). */
     template <class F>
     void parallelFor(int n, int nth, const F& f)
     {

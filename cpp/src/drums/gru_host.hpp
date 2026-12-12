@@ -9,9 +9,9 @@ namespace dtt
 class ModelFile;
 
 /**
- * The recurrent half of one bidirectional nn.GRU layer, run on the host over a whole song (thousands of steps: unrolling
- * them in a ggml graph would cost ~20 nodes per step). The input projections W_ih x + b_ih come precomputed (one matmul
- * in the graph); each step is PyTorch's GRUCell:
+ * The recurrent half of one bidirectional nn.GRU layer, run on the host over a whole song (thousands of steps:
+ * unrolling them in a ggml graph would cost ~20 nodes per step). The input projections W_ih x + b_ih come precomputed
+ * (one matmul in the graph); each step is PyTorch's GRUCell:
  *
  *     gh = W_hh h + b_hh
  *     r = sigmoid(gh_r + gi_r), z = sigmoid(gh_z + gi_z), n = tanh(gi_n + gh_n * r), h' = (h - n) * z + n
@@ -26,8 +26,9 @@ public:
     int hidden() const { return mH; }
 
     /**
-     * One direction over N steps. gi: frame t's 3H gate inputs at gi + t * gi_stride (+ dir * 3H for the converter's stacked
-     * layout); out: frame t's H outputs at out + t * out_stride. dir 1 runs t = N-1 .. 0 (PyTorch's reverse direction).
+     * One direction over N steps. gi: frame t's 3H gate inputs at gi + t * gi_stride (+ dir * 3H for the converter's
+     * stacked layout); out: frame t's H outputs at out + t * out_stride. dir 1 runs t = N-1 .. 0
+     * (PyTorch's reverse direction).
      */
     void run(int dir, const float* gi, int gi_stride, int N, float* out, int out_stride) const;
 

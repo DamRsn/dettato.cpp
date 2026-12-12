@@ -90,7 +90,8 @@ namespace
         ri = i1 + i2;
     }
 
-    /** np.arange(start, stop, step) for float64: length ceil((stop - start) / step), values start + i * (a[1] - a[0]). */
+    /** np.arange(start, stop, step) for float64: length ceil((stop - start) / step),
+     *  values start + i * (a[1] - a[0]). */
     std::vector<double> npArange(double start, double stop, double step)
     {
         const double len = std::ceil((stop - start) / step);

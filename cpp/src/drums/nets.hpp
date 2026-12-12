@@ -37,11 +37,11 @@ struct DrumProbs {
  * The drum networks (dettato/drums/model.py): the drum-kit DrumNet and the orchestral experts, on one ggml backend.
  *
  * Per DrumNet: the stem CNN and the band GRU (20 steps, unrolled) as one graph per input chunk (embed / embed_long, the
- * reference's chunking); the conv block, the GRU block's input projections, the song attention (flash attention) and the
- * heads' projections as graphs over the whole song; the GRU block's and the family towers' recurrences on the host.
- * Per expert, additionally: the cq branch (GroupNorm over the whole song) with the adapter input and the first GRU layer's
- * projections as one graph, the 2-layer GRU's recurrences on the host, the adapter attention + LayerNorm + heads as one
- * graph, the router on the host.
+ * reference's chunking); the conv block, the GRU block's input projections, the song attention (flash attention) and
+ * the heads' projections as graphs over the whole song; the GRU block's and the family towers' recurrences on the host.
+ * Per expert, additionally: the cq branch (GroupNorm over the whole song) with the adapter input and the first GRU
+ * layer's projections as one graph, the 2-layer GRU's recurrences on the host, the adapter attention + LayerNorm +
+ * heads as one graph, the router on the host.
  */
 class DrumNets
 {
@@ -103,8 +103,8 @@ private:
     const Backend& mBe;
     int mK = 0, mKT = 0, mW = 0, mNMel = 160, mNCq = 120, mChunk = 8000, mMargin = 200, mKitLongAbove = 9000;
     int mAttnHeads = 2, mExHeads = 4, mTbPad = 7, mTbDil = 1;
-    // GPU: 80 s windows above 2 min (a 4-min song: 3 windows, ~0.26 GB of compute buffer instead of ~0.69 GB). CPU (host
-    // memory, and the windows cost 2-3x the branch's convolutions): 4-min windows above 6 min (up to ~1 GB).
+    // GPU: 80 s windows above 2 min (a 4-min song: 3 windows, ~0.26 GB of compute buffer instead of ~0.69 GB). CPU
+    // (host memory, and the windows cost 2-3x the branch's convolutions): 4-min windows above 6 min (up to ~1 GB).
     int mCqChunk = 4000;
     float mThRouter = 0.5f;
     std::unique_ptr<Net> mKit;

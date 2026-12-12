@@ -2,8 +2,8 @@
 
 // The grouper's own audio front end and per-note readers (dettato/grouper/front.py), on the CPU.
 //
-// Notes of a window are the model's (N, 12) float32 rows: onset, offset (window-relative s), pitch, slot, 8 map scalars.
-// Every index computation follows PyTorch's float32 arithmetic (round = half to even, .long() = truncation).
+// Notes of a window are the model's (N, 12) float32 rows: onset, offset (window-relative s), pitch, slot, 8 map
+// scalars. Every index computation follows PyTorch's float32 arithmetic (round = half to even, .long() = truncation).
 
 #include <cstdint>
 #include <vector>
@@ -41,10 +41,10 @@ public:
     void logHcqt(const float* audio, size_t n, float* X, float* P) const { mHcqt.compute(audio, n, X, P); }
 
     /**
-     * front.pcen on log-power maps (channels, T, bins), in place. The reference computes the 200-tap causal convolution with
-     * a float32 FFT, whose round-off swamps the convolution wherever a frequency channel is quiet next to loud parts (digital
-     * silence, the window padding); this is the exact convolution (a recursion in float64 with the kernel s (1 - s)^j,
-     * j < K), then the same float32 compression.
+     * front.pcen on log-power maps (channels, T, bins), in place. The reference computes the 200-tap causal convolution
+     * with a float32 FFT, whose round-off swamps the convolution wherever a frequency channel is quiet next to loud
+     * parts (digital silence, the window padding); this is the exact convolution (a recursion in float64 with the
+     * kernel s (1 - s)^j, j < K), then the same float32 compression.
      */
     void pcen(float* X, int C, int T, int F) const;
     /** front.standardise, per channel over (T, bins), in place. */
@@ -56,8 +56,8 @@ public:
     void profRaw(const float* X, int T, const float* notes, int N, float* out) const;
 
     /**
-     * front.rasters for one window: R channels-last (Tq, lanes, 4) (onsets, sustain, onset confidence, second-voice onsets),
-     * plus each note's onset / end frame and lane (all N rows, padding included).
+     * front.rasters for one window: R channels-last (Tq, lanes, 4) (onsets, sustain, onset confidence, second-voice
+     * onsets), plus each note's onset / end frame and lane (all N rows, padding included).
      */
     static void rasters(const float* notes,
                         const uint8_t* mask,

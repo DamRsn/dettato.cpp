@@ -90,10 +90,10 @@ namespace
      * A transcriber pass's taps gathered per note while the windows stream, in the reference's arithmetic.
      *
      * Transcriber.run accumulates the Hann-weighted taps per frame in float16 (buf += (v w).half(), then
-     * buf /= wsum.half()), and gather averages those float16 values per note in float32. Here every (frame, lane) a note
-     * reads gets a float16 accumulator when a window first touches it; when the transcriber reports the frame final it is
-     * divided, handed to the notes that read it (in frame order, as gather's loop adds them) and freed. Memory is bounded
-     * by the frames in flight, not by the song.
+     * buf /= wsum.half()), and gather averages those float16 values per note in float32. Here every (frame, lane) a
+     * note reads gets a float16 accumulator when a window first touches it; when the transcriber reports the frame
+     * final it is divided, handed to the notes that read it (in frame order, as gather's loop adds them) and freed.
+     * Memory is bounded by the frames in flight, not by the song.
      */
     class GatherSink : public TapSink
     {
@@ -512,9 +512,9 @@ namespace
         return ggml_fp16_to_fp32(b);
     }
 
-    // dst = f16(f32(dst) + f16(src * w)) and dst = f16(f32(dst) / d) over n values: the reference's float16 accumulation
-    // and division (torch adds / divides float16 tensors through float32, rounding to nearest even). F16C when the CPU has
-    // it (the same rounding), else scalar.
+    // dst = f16(f32(dst) + f16(src * w)) and dst = f16(f32(dst) / d) over n values: the reference's float16
+    // accumulation and division (torch adds / divides float16 tensors through float32, rounding to nearest even). F16C
+    // when the CPU has it (the same rounding), else scalar.
     void accumScalar(uint16_t* dst, const float* src, float w, size_t n)
     {
         for (size_t i = 0; i < n; i++) {
@@ -575,21 +575,22 @@ namespace
     /**
      * Pass 1's taps, kept for the grouper (Grouper::makeStoreSink).
      *
-     * Of every window it sees, it uses only the ones a hop-0.5 pass runs (start a multiple of half a window: g0 a multiple of
-     * Fw / 2), with its own weight sum over them, and accumulates per (frame, lane) exactly like GatherSink
-     * (all lanes, while the frame is in flight, as float16 bits). When pass 1 reports frames final, they are divided by the
-     * float16 weight sum, and from the final maps a candidate set is kept: H at (t, lane) when an onset of either voice
-     * (>= on_th) lies within [t - SPAN_CAP + 1 - delta, t + delta] at that lane and either an onset lies within the stem reach
-     * or a frame probability >= fr_th lies within [t - delta, t + delta]; S at (t, lane) when an onset lies within
-     * [t - STEM_SPAN + 1 - delta, t + delta]. Everything else is dropped, so the store grows with the note frames, not with
-     * the song. (The decision for frame t waits until the maps are final up to t + delta.)
+     * Of every window it sees, it uses only the ones a hop-0.5 pass runs (start a multiple of half a window: g0 a
+     * multiple of Fw / 2), with its own weight sum over them, and accumulates per (frame, lane) exactly like GatherSink
+     * (all lanes, while the frame is in flight, as float16 bits). When pass 1 reports frames final, they are divided by
+     * the float16 weight sum, and from the final maps a candidate set is kept: H at (t, lane) when an onset of either
+     * voice (>= on_th) lies within [t - SPAN_CAP + 1 - delta, t + delta] at that lane and either an onset lies within
+     * the stem reach or a frame probability >= fr_th lies within [t - delta, t + delta]; S at (t, lane) when an onset
+     * lies within [t - STEM_SPAN + 1 - delta, t + delta]. Everything else is dropped, so the store grows with the note
+     * frames, not with the song. (The decision for frame t waits until the maps are final up to t + delta.)
      */
     class StoreSink : public TapSink
     {
     public:
         struct Params {
-            // measured on the 4-min song (4503 repaired notes): 0.02 / 0.02 / 3 keeps 228 MB and leaves 4-5 notes (8-9 of
-            // 61 windows) to recompute; 0.05 / 0.05: 168 MB, 13-14 notes (18-20 windows); 0.01 / 0.01 / 5: 316 MB, 3 (6)
+            // measured on the 4-min song (4503 repaired notes): 0.02 / 0.02 / 3 keeps 228 MB and leaves 4-5 notes (8-9
+            // of 61 windows) to recompute; 0.05 / 0.05: 168 MB, 13-14 notes (18-20 windows);
+            // 0.01 / 0.01 / 5: 316 MB, 3 (6)
             float on_th = 0.02f, fr_th = 0.02f;
             int delta = 3;
             bool peaks = false; // events = local maxima of the onset evidence only (fewer pairs, more misses)
@@ -689,8 +690,8 @@ namespace
                     for (int l = 0; l < L; l++) {
                         const float o = mOn[static_cast<size_t>(u) * L + l];
                         bool ev = o >= mP.on_th;
-                        if (ev
-                            && mP.peaks) { // a local maximum of the onset evidence (the next frame is final: u < t1 - 1)
+                        // a local maximum of the onset evidence (the next frame is final: u < t1 - 1)
+                        if (ev && mP.peaks) {
                             const float prev = u > 0 ? mOn[static_cast<size_t>(u - 1) * L + l] : -1.0f;
                             const float next = u + 1 < t1 ? mOn[static_cast<size_t>(u + 1) * L + l] : -1.0f;
                             ev = o >= prev && o >= next;

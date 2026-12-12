@@ -60,9 +60,9 @@ namespace
     }
 
     /**
-     * Hands freed heap memory back to the system. glibc keeps what short-lived worker threads freed in per-thread arenas,
-     * so without this the process grows with every call (measured: 0.8 -> 2.0 GB over 16 calls; flat with it). Other
-     * allocators need nothing.
+     * Hands freed heap memory back to the system. glibc keeps what short-lived worker threads freed in per-thread
+     * arenas, so without this the process grows with every call (measured: 0.8 -> 2.0 GB over 16 calls; flat with it).
+     * Other allocators need nothing.
      */
     void trimHeap()
     {
@@ -149,7 +149,8 @@ struct Pipeline::Impl {
     {
         if (!tr) {
             // windows per network call: every size gives the same notes. The host buffers grow with it (the compute
-            // buffer on the CPU, the taps read back from a GPU); 2 is as fast as more on a GPU, 1 is the fastest on the CPU
+            // buffer on the CPU, the taps read back from a GPU);
+            // 2 is as fast as more on a GPU, 1 is the fastest on the CPU
             tr = std::make_unique<Transcriber>(*mf, *be, be->isCpu() ? 1 : 2, LaneNet::Taps {true, true});
         }
         return *tr;
@@ -223,9 +224,9 @@ std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path,
             impl->transcriber();
             impl->rep = std::make_unique<EvidenceRepairer>(*impl->mf, *impl->be);
             impl->gr = std::make_unique<Grouper>(*impl->mf, *impl->be);
-            // A ggml backend runs one graph at a time, so the drums (started in parallel on a GPU) get their own instance
-            // on the same device; the weights live in device buffers both can read. On the CPU they stay in sequence:
-            // ggml's CPU threads slow down sharply when two thread pools share the cores.
+            // A ggml backend runs one graph at a time, so the drums (started in parallel on a GPU) get their own
+            // instance on the same device; the weights live in device buffers both can read. On the CPU they stay in
+            // sequence: ggml's CPU threads slow down sharply when two thread pools share the cores.
             if (!impl->be->isCpu()) {
                 impl->be_drums = std::make_unique<Backend>(device, options.n_threads);
             }
@@ -387,16 +388,16 @@ std::expected<Transcription, Error>
             return r;
         };
         std::future<DrumResult> drums_async;
-        // the drums start once the transcriber pass is done (alongside the repairer and the grouper, so they do not slow
-        // the transcriber down); on the CPU they run at the end
+        // the drums start once the transcriber pass is done (alongside the repairer and the grouper, so they do not
+        // slow the transcriber down); on the CPU they run at the end
         auto start_drums = [&] {
             if (want_drums && I.be_drums && !drums_async.valid()) {
                 drums_async = std::async(std::launch::async, run_drums);
             }
         };
 
-        // 1. the tuning check: a recording clearly off A440 is resampled onto it (pitch and time together); every network
-        //    then reads the retuned audio y, and the output times are mapped back by r
+        // 1. the tuning check: a recording clearly off A440 is resampled onto it (pitch and time together); every
+        //    network then reads the retuned audio y, and the output times are mapped back by r
         if (!report(Stage::Transcribing, 0.0f)) {
             throw Cancelled();
         }
@@ -404,9 +405,9 @@ std::expected<Transcription, Error>
         const std::vector<float>& y = rt.y;
         lap("tuning check (+ retune)");
 
-        // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence repairer's,
-        //    and the grouper's store, which keeps what the grouper reads from it; maps2 is the same average the grouper's
-        //    own pass would give.
+        // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
+        //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the same average
+        //    the grouper's own pass would give.
         auto ev_sink = I.rep->makeSink();
         auto gr_sink = I.gr->makeStoreSink();
         FanOutSink fan({ev_sink.get(), gr_sink.get()});

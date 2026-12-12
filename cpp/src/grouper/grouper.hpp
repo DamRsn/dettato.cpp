@@ -3,9 +3,10 @@
 // The grouper (dettato/grouper/core.py Grouper): every note into an instrument track, each track named by one of 73
 // instruments.
 //
-//   notes + audio -> tuning normalisation (retune.hpp) -> the transcriber's pass on that audio, its hidden and stem taps
-//   kept where a note can read them and gathered per note -> 24 s windows of notes through NoteNet (notenet.hpp, on the
-//   ggml backend; front end on the CPU, front.hpp) -> per-note probabilities / embeddings -> decode.hpp -> tracks.
+//   notes + audio -> tuning normalisation (retune.hpp) -> the transcriber's pass on that audio, its hidden and stem
+//   taps kept where a note can read them and gathered per note -> 24 s windows of notes through NoteNet (notenet.hpp,
+//   on the ggml backend; front end on the CPU, front.hpp) -> per-note probabilities / embeddings -> decode.hpp ->
+//   tracks.
 
 #include <array>
 #include <cstdint>
@@ -58,8 +59,9 @@ public:
     Grouper& operator=(const Grouper&) = delete;
 
     /**
-     * The tuning normalisation: y is the audio on A440 (a copy of x16 when it is not retuned). delta: the tuning in cents,
-     * with its strength; shift: the retune applied, in cents; r: its ratio, a time on x16 being r times the time on y.
+     * The tuning normalisation: y is the audio on A440 (a copy of x16 when it is not retuned). delta: the tuning in
+     * cents, with its strength; shift: the retune applied, in cents;
+     * r: its ratio, a time on x16 being r times the time on y.
      */
     struct Retune {
         double delta = 0, strength = 0, shift = 0, r = 1;
@@ -68,9 +70,9 @@ public:
     Retune retune(const float* x16, size_t n) const;
 
     /**
-     * A sink for the transcriber pass on y (both taps, any hop that contains the hop-0.5 windows: 0.5 or 0.25). It keeps
-     * the float16-accumulated taps of the hop-0.5 windows at the (frame, lane) pairs a note could read (near onsets in the
-     * final maps), so that featuresFromStore can gather them later; memory grows with the note frames.
+     * A sink for the transcriber pass on y (both taps, any hop that contains the hop-0.5 windows: 0.5 or 0.25). It
+     * keeps the float16-accumulated taps of the hop-0.5 windows at the (frame, lane) pairs a note could read (near
+     * onsets in the final maps), so that featuresFromStore can gather them later; memory grows with the note frames.
      */
     std::unique_ptr<TapSink> makeStoreSink() const;
 

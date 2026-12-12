@@ -229,7 +229,8 @@ void NoteNet::build(int B, int N, int Tf)
             }
         }
     }
-    // read at each note: its lane at the onset frame, and averaged over its frames (a time cumsum with a zero first row)
+    // read at each note: its lane at the onset frame,
+    // and averaged over its frames (a time cumsum with a zero first row)
     ggml_tensor* at_on = ggml_get_rows(ctx, ggml_reshape_2d(ctx, y, C, P * Tq * B), G->rowOn); // [C, NB]
     ggml_tensor* yt = ggml_cont(ctx, ggml_permute(ctx, y, 1, 2, 0, 3)); // [Tq, C, P, B]
     // the zero first row is concatenated, not padded: ggml-metal before v1.0.0 cannot pad at the front

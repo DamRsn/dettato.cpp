@@ -174,7 +174,8 @@ float npLogF32(float xin)
 void stdQ(const float* x, int8_t* q, float* log_sd)
 {
     constexpr size_t n = C_H;
-    // x.mean(1): add.reduce (identity 0 + pairwise), then true_divide by an np.intp count: a float64 loop cast to float32
+    // x.mean(1): add.reduce (identity 0 + pairwise), then true_divide by an np.intp count:
+    // a float64 loop cast to float32
     const float mu = static_cast<float>(static_cast<double>(0.0f + npSumF32(x, n)) / static_cast<double>(n));
     float d[n];
     for (size_t i = 0; i < n; i++) {

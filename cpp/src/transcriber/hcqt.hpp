@@ -25,7 +25,8 @@ struct SparseRows {
 
 /**
  * The transcriber's harmonic CQT front end (dettato/transcriber/frontend.py HCQT), on the CPU:
- * audio -> (C, T, F) log power, T = n / 160, F = 288 (3 bins per semitone from A0), C = harmonic channels + extra windows.
+ * audio -> (C, T, F) log power, T = n / 160, F = 288 (3 bins per semitone from A0),
+ * C = harmonic channels + extra windows.
  */
 class Hcqt
 {
@@ -41,8 +42,8 @@ public:
     void compute(const float* x, size_t n, float* out) const;
 
     /**
-     * The same, plus P: the linear power on the extended log-frequency axis, (extendedBins, T) (grouper/front.py Front).
-     * p_out may be null.
+     * The same, plus P: the linear power on the extended log-frequency axis, (extendedBins, T) (grouper/front.py
+     * Front). p_out may be null.
      */
     void compute(const float* x, size_t n, float* out, float* p_out) const;
 

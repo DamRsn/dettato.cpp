@@ -1,6 +1,7 @@
 // Parity of the C++ drum stage against the PyTorch reference dumps (py/dump_refs_drums.py).
 //
-//   dettato_parity_drums MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] [--skip features,nets,e2e]
+//   dettato_parity_drums MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X]
+//                        [--skip features,nets,e2e]
 //                        [--cq-chunk FRAMES]   (the windowed cq branch above 1.5 windows; 0 = one graph)
 //                        [--poll P]            (CPU: a persistent ggml threadpool with polling level P, an experiment)
 //
@@ -195,18 +196,18 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
     if (required) {
         g_fail += (g_gpu ? agree >= 0.98 : ok) ? 0 : 1;
     }
-    std::printf(
-        "  %-18s ours %zu, ref %zu, identical in order %zu; (pitch, onset) in common %zu (%.2f%% of ref), same velocity %zu  %s\n",
-        name.c_str(),
-        ours.size(),
-        ref.on.size(),
-        exact,
-        common,
-        100.0 * common / std::max<size_t>(1, ref.on.size()),
-        vel_eq,
-        ok ? "exact"
-           : (required ? (g_gpu ? (agree >= 0.98 ? "ok (GPU: >= 98%)" : "FAIL (GPU: < 98%)") : "MISMATCH")
-                       : "(reported)"));
+    std::printf("  %-18s ours %zu, ref %zu, identical in order %zu; "
+                "(pitch, onset) in common %zu (%.2f%% of ref), same velocity %zu  %s\n",
+                name.c_str(),
+                ours.size(),
+                ref.on.size(),
+                exact,
+                common,
+                100.0 * common / std::max<size_t>(1, ref.on.size()),
+                vel_eq,
+                ok ? "exact"
+                   : (required ? (g_gpu ? (agree >= 0.98 ? "ok (GPU: >= 98%)" : "FAIL (GPU: < 98%)") : "MISMATCH")
+                               : "(reported)"));
     if (!ok && first_bad >= 0) {
         const auto& h = ours[first_bad];
         std::printf("    first difference at %ld: ours (%.4f, %d, %.3f) ref (%.4f, %d, %.3f)\n",
@@ -269,8 +270,8 @@ void compareHitsRounded(const std::string& name, const std::vector<DrumHit>& our
 void printTiming(const DrumTiming& t, double total)
 {
     std::printf(
-        "    time: total %.0f ms = embed %.0f + trunk %.0f + cq %.0f + adapter %.0f + host GRU %.0f (+ %.0f other); compute "
-        "buffer %.0f MB\n",
+        "    time: total %.0f ms = embed %.0f + trunk %.0f + cq %.0f + adapter %.0f + host GRU %.0f (+ %.0f other); "
+        "compute buffer %.0f MB\n",
         total,
         t.embed,
         t.trunk,
@@ -290,10 +291,10 @@ double msSince(std::chrono::steady_clock::time_point t0)
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::fprintf(
-            stderr,
-            "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] [--skip features,nets,e2e]\n",
-            argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] "
+                     "[--skip features,nets,e2e]\n",
+                     argv[0]);
         return 2;
     }
 
@@ -483,7 +484,8 @@ int main(int argc, char** argv)
             }
 
             {
-                // the pipeline's overload: its own 16 kHz signal of the same audio (here dtt::resample of x44, unscaled)
+                // the pipeline's overload: its own 16 kHz signal of the same audio
+                // (here dtt::resample of x44, unscaled)
                 const auto a16 = resample(x44.data(), x44.size(), 44100, 16000, be.threads());
                 DrumInfo i3;
                 const auto t0 = std::chrono::steady_clock::now();

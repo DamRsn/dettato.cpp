@@ -106,8 +106,8 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model)
     std::vector<size_t> order(on.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return on[a] < on[b]; });
-    // transcribe(): np.clip(v, 0.05, 1.0). Without timpani hits the velocities are a float32 array (clipped in float32),
-    // with them a float64 one; the rounding to 3 decimals gives the same value either way.
+    // transcribe(): np.clip(v, 0.05, 1.0). Without timpani hits the velocities are a float32 array (clipped in
+    // float32), with them a float64 one; the rounding to 3 decimals gives the same value either way.
     std::vector<DrumHit> hits;
     hits.reserve(order.size());
     for (size_t i: order) {

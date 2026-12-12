@@ -46,8 +46,8 @@ public:
     EvidenceRepairer& operator=(const EvidenceRepairer&) = delete;
 
     /**
-     * The TapSink to pass to Transcriber::run for pass 1 (hop_frac 0.25, hidden tap). It keeps only the hidden states the
-     * evidence vectors read (see evidence/hidden_store.hpp), not the whole song's.
+     * The TapSink to pass to Transcriber::run for pass 1 (hop_frac 0.25, hidden tap). It keeps only the hidden states
+     * the evidence vectors read (see evidence/hidden_store.hpp), not the whole song's.
      */
     std::unique_ptr<TapSink> makeSink() const;
 
@@ -63,7 +63,8 @@ public:
     /** Notes of the last repair() whose hidden vectors the sink had not kept (zeros used); 0 unless the store's
      *  candidate rules are wrong. repair() logs a warning when there are any. */
     int lastMisses() const { return mLastMisses; }
-    /** Seconds of the last repair(): evidence (maps + gather + quantisation), the network windows, candidates + apply. */
+    /** Seconds of the last repair(): evidence (maps + gather + quantisation), the network windows,
+     *  candidates + apply. */
     struct Timing {
         double evidence_s = 0, net_s = 0, post_s = 0;
     };
