@@ -24,7 +24,7 @@
 #include "backend.hpp"
 #include "common.hpp"
 #include "dsp/resample.hpp"
-#include "grouper/decode_check.hpp"
+#include "decode_check.hpp"
 #include "grouper/front.hpp"
 #include "grouper/grouper.hpp"
 #include "grouper/notenet.hpp"

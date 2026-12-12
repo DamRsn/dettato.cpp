@@ -4,9 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <stdexcept>
 #include <tuple>
-
-#include "common.hpp"
 
 namespace dtt
 {
@@ -125,7 +124,10 @@ void saveMidi(const std::string& path, const std::vector<MidiTrack>& tracks)
 {
     const auto bytes = writeMidi(tracks);
     std::ofstream f(path, std::ios::binary);
-    DTT_CHECK(f.good(), "cannot write %s", path.c_str());
+    if (!f.good()) {
+        throw std::runtime_error("cannot write " + path);
+    }
+
     f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 

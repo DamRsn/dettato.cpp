@@ -58,9 +58,36 @@ if(NOT TARGET ggml)
 endif()
 
 # --- the library ----------------------------------------------------------
-# Every .cpp under src/ (stages add files without touching this list).
-file(GLOB_RECURSE DETTATO_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
-add_library(dettato_ggml STATIC ${DETTATO_SOURCES})
+# What a transcription needs at run time and nothing else, in the order the stages run. The tools and the tests have
+# their own lists (tools/, tests/).
+add_library(dettato_ggml STATIC
+    src/pipeline.cpp
+    src/backend.cpp
+    src/cpu_threads.cpp
+    src/graph.cpp
+    src/model_file.cpp
+    src/dsp/resample.cpp
+    src/dsp/stft.cpp
+    src/transcriber/hcqt.cpp
+    src/transcriber/lanenet.cpp
+    src/transcriber/transcriber.cpp
+    src/transcriber/decode.cpp
+    src/evidence/hidden_store.cpp
+    src/evidence/features.cpp
+    src/evidence/net.cpp
+    src/evidence/repair.cpp
+    src/evidence/evidence.cpp
+    src/grouper/retune.cpp
+    src/grouper/front.cpp
+    src/grouper/notenet.cpp
+    src/grouper/decode.cpp
+    src/grouper/grouper.cpp
+    src/drums/features.cpp
+    src/drums/gru_host.cpp
+    src/drums/nets.cpp
+    src/drums/decode.cpp
+    src/drums/drums.cpp
+)
 target_include_directories(dettato_ggml
     PUBLIC  include
     PRIVATE src third_party/pocketfft)

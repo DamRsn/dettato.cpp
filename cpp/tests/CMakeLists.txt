@@ -7,10 +7,20 @@ FetchContent_Declare(Catch2
 )
 FetchContent_MakeAvailable(Catch2)
 
-file(GLOB DETTATO_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp)
-add_executable(dettato_tests ${DETTATO_TEST_SOURCES})
+add_executable(dettato_tests
+    test_api.cpp
+    test_decode.cpp
+    test_dsp.cpp
+    test_io.cpp
+    # what test_io.cpp tests: the command line tool's WAV reader and MIDI writer
+    ../tools/io/midi.cpp
+    ../tools/io/wav.cpp
+)
 target_link_libraries(dettato_tests PRIVATE dettato_ggml Catch2::Catch2WithMain)
-target_include_directories(dettato_tests PRIVATE ../src)
+# ../src: test_decode.cpp and test_dsp.cpp test stages the public API does not expose. ../tools: the tool's io/.
+target_include_directories(dettato_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../tools
+)
 
 # The [model] tests run when DETTATO_TEST_MODEL names a dettato GGUF (environment variable), and skip otherwise.
 add_test(NAME dettato_tests COMMAND dettato_tests --skip-benchmarks)

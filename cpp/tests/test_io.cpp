@@ -7,10 +7,10 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "common.hpp"
 #include "io/midi.hpp"
 #include "io/wav.hpp"
 
@@ -230,6 +230,6 @@ TEST_CASE("readWav rejects a file that is not a WAV", "[pure][wav]")
 {
     const auto p = tempFile("not.wav");
     std::ofstream(p, std::ios::binary) << "ID3 this is an mp3, honestly";
-    CHECK_THROWS_AS(dtt::readWav(p.string()), dtt::Failure);
+    CHECK_THROWS_AS(dtt::readWav(p.string()), std::runtime_error);
     std::filesystem::remove(p);
 }
