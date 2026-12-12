@@ -15,7 +15,7 @@ namespace
 {
     constexpr int HD_K[] = {-2, 0, 2, 4, 8, 12, 16, 24, 32, 48}; // attack frame offsets (10 ms)
     constexpr int N_HDK = 10;
-    constexpr float HD_SUS[] = {0.25f, 0.5f, 0.75f, 0.95f};       // sustain points (fractions of the note)
+    constexpr float HD_SUS[] = {0.25f, 0.5f, 0.75f, 0.95f}; // sustain points (fractions of the note)
 
     /** torch float32 .round().long() (half to even). */
     inline long roundL(float v)
@@ -62,7 +62,8 @@ float roundHalf(float x)
     return r;
 }
 
-GroupFront::GroupFront(const ModelFile& mf) : mHcqt(mf, "gr")
+GroupFront::GroupFront(const ModelFile& mf)
+    : mHcqt(mf, "gr")
 {
     mShiftLo = static_cast<int>(mf.u32("gr.shift_lo"));
     mH = static_cast<int>(mf.u32("gr.hd"));
@@ -100,7 +101,8 @@ void GroupFront::pcen(float* X, int C, int T, int F) const
 {
     // the model's constants as float32 (torch casts the Python floats to the tensor's dtype)
     const float eps = static_cast<float>(mEps), alpha = static_cast<float>(mAlpha), delta = static_cast<float>(mDelta);
-    const float dr = static_cast<float>(std::sqrt(static_cast<double>(static_cast<float>(mDelta)))); // delta ** r, r = 0.5
+    const float dr =
+        static_cast<float>(std::sqrt(static_cast<double>(static_cast<float>(mDelta)))); // delta ** r, r = 0.5
     const double s = mS, a = 1.0 - mS;
     const double aK = s * std::pow(a, mK); // weight of the tap that leaves the window
     std::vector<float> E(T);
@@ -286,8 +288,8 @@ void GroupFront::profRaw(const float* X, int T, const float* notes, int N, float
     }
 }
 
-void GroupFront::rasters(const float* notes, const uint8_t* mask, int N, int Tq, int P, float fps, float* R, int* on,
-                         int* off, int* lane)
+void GroupFront::rasters(
+    const float* notes, const uint8_t* mask, int N, int Tq, int P, float fps, float* R, int* on, int* off, int* lane)
 {
     std::vector<float> R4(static_cast<size_t>(4) * (Tq + 1) * P, 0.0f);
     const size_t plane = static_cast<size_t>(Tq + 1) * P;

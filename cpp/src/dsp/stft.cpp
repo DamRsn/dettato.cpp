@@ -11,7 +11,9 @@ namespace dtt
 {
 
 PowerStft::PowerStft(int n_fft, int hop, std::vector<float> window)
-    : mNfft(n_fft), mHop(hop), mWindow(std::move(window))
+    : mNfft(n_fft)
+    , mHop(hop)
+    , mWindow(std::move(window))
 {
     DTT_CHECK(static_cast<int>(mWindow.size()) == n_fft, "window length %zu != n_fft %d", mWindow.size(), n_fft);
 }
@@ -48,7 +50,8 @@ void PowerStft::transform(const float* x, size_t n, int n_frames, float* out, bo
         }
         pocketfft::shape_t shape = {static_cast<size_t>(nf), static_cast<size_t>(N)};
         pocketfft::stride_t sin = {static_cast<ptrdiff_t>(N * sizeof(float)), sizeof(float)};
-        pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)), sizeof(std::complex<float>)};
+        pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)),
+                                    sizeof(std::complex<float>)};
         pocketfft::r2c(shape, sin, sout, 1, pocketfft::FORWARD, frames.data(), spec.data(), 1.0f, 1);
         for (int k = 0; k < nf; k++) {
             const std::complex<float>* s = spec.data() + static_cast<size_t>(k) * nb;

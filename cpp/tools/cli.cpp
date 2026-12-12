@@ -23,7 +23,7 @@ namespace fs = std::filesystem;
 static std::string jsonEscape(const std::string& s)
 {
     std::string o;
-    for (char c : s) {
+    for (char c: s) {
         if (c == '"' || c == '\\') {
             o += '\\';
         }
@@ -83,7 +83,11 @@ int main(int argc, char** argv)
         } else if (a == "--list-devices") {
             const auto d = dtt::availableDevices();
             for (size_t k = 0; k < d.size(); k++) {
-                std::printf("%2zu  %-7s %s%s\n", k, d[k].backend.c_str(), d[k].name.c_str(), d[k].integrated ? " (integrated)" : "");
+                std::printf("%2zu  %-7s %s%s\n",
+                            k,
+                            d[k].backend.c_str(),
+                            d[k].name.c_str(),
+                            d[k].integrated ? " (integrated)" : "");
             }
             return 0;
         } else if (model.empty()) {
@@ -93,7 +97,10 @@ int main(int argc, char** argv)
         }
     }
     if (model.empty() || inputs.empty()) {
-        std::fprintf(stderr, "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums] [--only NAME[,NAME...]]\n", argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums] [--only NAME[,NAME...]]\n",
+            argv[0]);
         return 2;
     }
     dtt::LoadOptions lo;
@@ -109,11 +116,15 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "error: %s\n", dtt::describe(pipe.error()));
         return 1;
     }
-    std::fprintf(stderr, "loaded %s on %s (%s) in %.2f s\n", model.c_str(), pipe->device().name.c_str(), pipe->device().backend.c_str(),
+    std::fprintf(stderr,
+                 "loaded %s on %s (%s) in %.2f s\n",
+                 model.c_str(),
+                 pipe->device().name.c_str(),
+                 pipe->device().backend.c_str(),
                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     fs::create_directories(out_dir);
     int failures = 0;
-    for (const std::string& in : inputs) {
+    for (const std::string& in: inputs) {
         try {
             const dtt::Audio a = dtt::readWav(in);
             dtt::TranscribeOptions to;
@@ -125,7 +136,8 @@ int main(int argc, char** argv)
             auto r = pipe->transcribe(a.samples, a.rate, to);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
             if (!r) {
-                std::fprintf(stderr, "%s: %s %s\n", in.c_str(), dtt::describe(r.error()), pipe->lastErrorMessage().c_str());
+                std::fprintf(
+                    stderr, "%s: %s %s\n", in.c_str(), dtt::describe(r.error()), pipe->lastErrorMessage().c_str());
                 failures++;
                 continue;
             }
@@ -135,44 +147,57 @@ int main(int argc, char** argv)
                 mt[k].program = r->tracks[k].program;
                 mt[k].is_drum = r->tracks[k].is_drum;
             }
-            for (const auto& n : r->notes) {
+            for (const auto& n: r->notes) {
                 mt[n.track].notes.push_back({n.onset, n.offset, n.pitch, n.velocity});
             }
             if (!only.empty()) {
                 std::string found;
                 std::vector<dtt::MidiTrack> kept;
-                for (auto& tr : mt) {
+                for (auto& tr: mt) {
                     found += (found.empty() ? "" : ", ") + tr.name;
                     const std::string name = lower(tr.name);
-                    if (std::any_of(only.begin(), only.end(), [&](const std::string& o) { return name.find(o) != std::string::npos; })) {
+                    if (std::any_of(only.begin(), only.end(), [&](const std::string& o) {
+                            return name.find(o) != std::string::npos;
+                        })) {
                         kept.push_back(std::move(tr));
                     }
                 }
                 if (kept.empty()) {
-                    std::fprintf(stderr, "%s: no track matches --only; found: %s\n", in.c_str(), found.empty() ? "(none)" : found.c_str());
+                    std::fprintf(stderr,
+                                 "%s: no track matches --only; found: %s\n",
+                                 in.c_str(),
+                                 found.empty() ? "(none)" : found.c_str());
                     failures++;
                     continue;
                 }
                 mt = std::move(kept);
             }
             size_t n_notes = 0;
-            for (const auto& tr : mt) {
+            for (const auto& tr: mt) {
                 n_notes += tr.notes.size();
             }
             const std::string stem = fs::path(in).stem().string();
             dtt::saveMidi((fs::path(out_dir) / (stem + ".mid")).string(), mt);
             std::ofstream js(fs::path(out_dir) / (stem + ".json"));
-            js << "{\"source\": \"" << jsonEscape(in) << "\", \"seconds\": " << r->seconds << ", \"run_seconds\": " << secs
-               << ", \"tuning_cents\": " << r->tuning_cents << ", \"drums\": \"" << r->drum_model << "\", \"notes\": {\"transcribed\": "
-               << r->notes_transcribed << ", \"dropped\": " << r->notes_dropped << ", \"inserted\": " << r->notes_inserted
+            js << "{\"source\": \"" << jsonEscape(in) << "\", \"seconds\": " << r->seconds
+               << ", \"run_seconds\": " << secs << ", \"tuning_cents\": " << r->tuning_cents << ", \"drums\": \""
+               << r->drum_model << "\", \"notes\": {\"transcribed\": " << r->notes_transcribed
+               << ", \"dropped\": " << r->notes_dropped << ", \"inserted\": " << r->notes_inserted
                << "}, \"tracks\": [";
             for (size_t k = 0; k < mt.size(); k++) {
-                js << (k ? ", " : "") << "{\"name\": \"" << jsonEscape(mt[k].name) << "\", \"program\": " << mt[k].program
-                   << ", \"is_drum\": " << (mt[k].is_drum ? "true" : "false") << ", \"notes\": " << mt[k].notes.size() << "}";
+                js << (k ? ", " : "") << "{\"name\": \"" << jsonEscape(mt[k].name)
+                   << "\", \"program\": " << mt[k].program << ", \"is_drum\": " << (mt[k].is_drum ? "true" : "false")
+                   << ", \"notes\": " << mt[k].notes.size() << "}";
             }
             js << "]}\n";
-            std::fprintf(stderr, "%s: %.1f s audio in %.1f s (%.1fx real time), %zu tracks, %zu notes\n", in.c_str(), r->seconds, secs,
-                         r->seconds / secs, mt.size(), n_notes);
+            std::fprintf(stderr,
+                         "%s: %.1f s audio in %.1f s (%.1fx real time), %zu tracks, %zu notes\n",
+                         in.c_str(),
+                         r->seconds,
+                         secs,
+                         r->seconds / secs,
+                         mt.size(),
+                         n_notes);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s: %s\n", in.c_str(), e.what());
             failures++;

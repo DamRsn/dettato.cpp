@@ -57,7 +57,12 @@ void report(const std::string& name, const std::vector<float>& ours, const npy::
     const Stat s = compare(ours, ref.data);
     const bool ok = s.rel_l2 <= tol;
     g_fail += ok ? 0 : 1;
-    std::printf("  %-22s rel_l2 %.3e  max_abs %.3e  (ref max %.3e)  %s\n", name.c_str(), s.rel_l2, s.max_abs, s.ref_max, ok ? "ok" : "FAIL");
+    std::printf("  %-22s rel_l2 %.3e  max_abs %.3e  (ref max %.3e)  %s\n",
+                name.c_str(),
+                s.rel_l2,
+                s.max_abs,
+                s.ref_max,
+                ok ? "ok" : "FAIL");
 }
 
 /** ours: channels-last [C, P, T] (C fastest) -> torch (C, T, P) row-major. */
@@ -85,7 +90,13 @@ std::string arg(int argc, char** argv, const char* key, const char* def)
 struct FullSink : TapSink {
     int T, L, C;
     std::vector<float> buf;
-    FullSink(int T_, int L_, int C_) : T(T_), L(L_), C(C_), buf(static_cast<size_t>(T_) * L_ * C_, 0.0f) {}
+    FullSink(int T_, int L_, int C_)
+        : T(T_)
+        , L(L_)
+        , C(C_)
+        , buf(static_cast<size_t>(T_) * L_ * C_, 0.0f)
+    {
+    }
     void window(int tap, int g0, int a, int b, const float* w, const float* data, int C_, int L_, int Fw) override
     {
         if (tap != HIDDEN) {
@@ -109,7 +120,9 @@ struct FullSink : TapSink {
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--batch B] [--tol X]\n", argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--batch B] [--tol X]\n",
+                     argv[0]);
         return 2;
     }
     const std::string model = argv[1], dir = argv[2];
@@ -122,7 +135,7 @@ int main(int argc, char** argv)
 
         // ---- one window, stage by stage (batch 1)
         {
-            Transcriber tr(mf, be, 1, LaneNet::Taps{true, false, true});
+            Transcriber tr(mf, be, 1, LaneNet::Taps {true, false, true});
             LaneNet& net = tr.net();
             std::printf("window graph: %d nodes, compute buffer %.1f MB\n", net.nodes(), net.computeBytes() / 1e6);
             const auto x = npy::load(dir + "/win/x.npy").f32();
@@ -139,19 +152,23 @@ int main(int argc, char** argv)
             std::vector<int64_t> ne;
             net.debug("stem", v, ne);
             report("stem", v, npy::load(dir + "/win/stem.npy"));
-            for (const char* n : {"down", "layers_0", "layers_5", "layers_6", "layers_7", "layers_23", "up_norm", "refine_1"}) {
+            for (const char* n:
+                 {"down", "layers_0", "layers_5", "layers_6", "layers_7", "layers_23", "up_norm", "refine_1"}) {
                 net.debug(n, v, ne);
                 report(n, clToTorch(v, ne[0], ne[1], ne[2]), npy::load(dir + "/win/" + n + ".npy"));
             }
             net.hidden(v);
-            report("hidden", clToTorch(v, net.channels(), net.lanes(), net.framesOut()), npy::load(dir + "/win/hidden.npy"));
+            report("hidden",
+                   clToTorch(v, net.channels(), net.lanes(), net.framesOut()),
+                   npy::load(dir + "/win/hidden.npy"));
             net.logits(v);
             const char* heads[] = {"onset", "frame", "offset", "onset2", "frame2", "offset2"};
             for (int h = 0; h < N_HEADS; h++) {
                 std::vector<float> o(static_cast<size_t>(net.framesOut()) * net.lanes());
                 for (int t = 0; t < net.framesOut(); t++)
                     for (int l = 0; l < net.lanes(); l++)
-                        o[static_cast<size_t>(t) * net.lanes() + l] = v[(static_cast<size_t>(t) * net.lanes() + l) * N_HEADS + h];
+                        o[static_cast<size_t>(t) * net.lanes() + l] =
+                            v[(static_cast<size_t>(t) * net.lanes() + l) * N_HEADS + h];
                 report(std::string("logit_") + heads[h], o, npy::load(dir + "/win/logit_" + heads[h] + ".npy"));
             }
         }
@@ -159,15 +176,19 @@ int main(int argc, char** argv)
         // ---- the whole fixture: maps, the hidden tap, notes
         {
             const int batch = std::stoi(arg(argc, argv, "--batch", "2"));
-            Transcriber tr(mf, be, batch, LaneNet::Taps{true, false, false});
+            Transcriber tr(mf, be, batch, LaneNet::Taps {true, false, false});
             const auto audio = npy::load(dir + "/audio16k.npy").f32();
             const auto lo = tr.layout(audio.size(), 0.25);
             FullSink sink(lo.T, tr.net().lanes(), tr.channels());
             const auto t0 = std::chrono::steady_clock::now();
             const Maps maps = tr.run(audio.data(), audio.size(), 0.25, &sink);
             const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            std::printf("run: %.1f s audio, %zu windows, batch %d: %.2f s (%.2fx real time)\n", audio.size() / 16000.0,
-                        lo.starts.size(), batch, s, audio.size() / 16000.0 / s);
+            std::printf("run: %.1f s audio, %zu windows, batch %d: %.2f s (%.2fx real time)\n",
+                        audio.size() / 16000.0,
+                        lo.starts.size(),
+                        batch,
+                        s,
+                        audio.size() / 16000.0 / s);
             const char* heads[] = {"onset", "frame", "offset", "onset2", "frame2", "offset2"};
             for (int h = 0; h < N_HEADS; h++) {
                 report(std::string("map_") + heads[h], maps.m[h], npy::load(dir + "/run/map_" + heads[h] + ".npy"));
@@ -175,7 +196,7 @@ int main(int argc, char** argv)
             // the reference accumulates in float16; ours in float32 (looser tolerance)
             std::vector<float> wsum(lo.T, 0.0f);
             const auto w = tr.taper(lo.Fw);
-            for (long s0 : lo.starts) {
+            for (long s0: lo.starts) {
                 const int g0 = tr.frameOffset(s0, lo.g_pad);
                 for (int t = std::max(0, g0); t < std::min(lo.T, g0 + lo.Fw); t++) {
                     wsum[t] += w[t - g0];
@@ -198,7 +219,7 @@ int main(int argc, char** argv)
             size_t match = 0;
             double d_on = 0, d_off = 0, d_conf = 0;
             std::vector<char> used(on.size(), 0);
-            for (const auto& n : notes) {
+            for (const auto& n: notes) {
                 auto [lo_it, hi_it] = refidx.equal_range({n.pitch, n.slot});
                 for (auto it = lo_it; it != hi_it; ++it) {
                     const size_t i = it->second;
@@ -214,8 +235,15 @@ int main(int argc, char** argv)
             }
             const bool ok = match == notes.size() && match == on.size();
             g_fail += ok ? 0 : 1;
-            std::printf("  notes: ours %zu, ref %zu, matched %zu  (max d_onset %.2e s, d_offset %.2e s, d_conf %.2e)  %s\n",
-                        notes.size(), on.size(), match, d_on, d_off, d_conf, ok ? "ok" : "MISMATCH");
+            std::printf(
+                "  notes: ours %zu, ref %zu, matched %zu  (max d_onset %.2e s, d_offset %.2e s, d_conf %.2e)  %s\n",
+                notes.size(),
+                on.size(),
+                match,
+                d_on,
+                d_off,
+                d_conf,
+                ok ? "ok" : "MISMATCH");
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

@@ -94,7 +94,7 @@ namespace
                 pool.emplace_back([&f, a, b] { f(a, b); });
             }
         }
-        for (auto& t : pool) {
+        for (auto& t: pool) {
             t.join();
         }
     }
@@ -124,7 +124,8 @@ double DrumFeatures::levelGain(const float* x, size_t n)
     return std::pow(10.0, -18.0 / 20.0) / rms;
 }
 
-void DrumFeatures::logspec(const float* x, size_t n, int frames, const Spec& s, float* out, int stride, int threads) const
+void DrumFeatures::logspec(
+    const float* x, size_t n, int frames, const Spec& s, float* out, int stride, int threads) const
 {
     const int N = s.n_fft, half = N / 2, nb = N / 2 + 1;
     const float floor = mFloor;
@@ -145,13 +146,14 @@ void DrumFeatures::logspec(const float* x, size_t n, int frames, const Spec& s, 
             }
             pocketfft::shape_t shape = {static_cast<size_t>(nf), static_cast<size_t>(N)};
             pocketfft::stride_t sin = {static_cast<ptrdiff_t>(N * sizeof(float)), sizeof(float)};
-            pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)), sizeof(std::complex<float>)};
+            pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)),
+                                        sizeof(std::complex<float>)};
             pocketfft::r2c(shape, sin, sout, 1, pocketfft::FORWARD, buf.data(), spec.data(), 1.0f, 1);
             for (int k = 0; k < nf; k++) {
                 const std::complex<float>* sp = spec.data() + static_cast<size_t>(k) * nb;
                 for (int b = 0; b < nb; b++) {
                     const float m = std::sqrt(sp[b].real() * sp[b].real() + sp[b].imag() * sp[b].imag()); // s.abs()
-                    pw[b] = m * m;                                                                             // ** 2
+                    pw[b] = m * m; // ** 2
                 }
                 float* o = out + static_cast<size_t>(b0 + k) * stride;
                 for (int r = 0; r < s.bands; r++) {
@@ -168,8 +170,8 @@ void DrumFeatures::logspec(const float* x, size_t n, int frames, const Spec& s, 
     });
 }
 
-std::vector<float> DrumFeatures::compute(const float* x44, size_t n, int& T, const std::vector<float>* x16_in, Debug* dbg,
-                                         int threads) const
+std::vector<float> DrumFeatures::compute(
+    const float* x44, size_t n, int& T, const std::vector<float>* x16_in, Debug* dbg, int threads) const
 {
     if (threads <= 0) {
         threads = defaultThreadCount();
@@ -217,7 +219,8 @@ std::vector<float> DrumFeatures::compute(const float* x44, size_t n, int& T, con
         auto block = [&](std::vector<float>& d, int off, int nb) {
             d.resize(static_cast<size_t>(T) * nb);
             for (int t = 0; t < T; t++) {
-                std::copy_n(feats.data() + static_cast<size_t>(t) * C + off, nb, d.data() + static_cast<size_t>(t) * nb);
+                std::copy_n(
+                    feats.data() + static_cast<size_t>(t) * C + off, nb, d.data() + static_cast<size_t>(t) * nb);
             }
         };
         block(dbg->lo, 0, mLo.bands);

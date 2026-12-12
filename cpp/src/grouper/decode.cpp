@@ -125,7 +125,8 @@ namespace
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((always_inline))
 #endif
-    inline void gramImpl(const T* aT, int m, int K, T* G)
+    inline void
+        gramImpl(const T* aT, int m, int K, T* G)
     {
         std::vector<T> acc(static_cast<size_t>(m));
         for (int i = 0; i < m; i++) {
@@ -148,8 +149,14 @@ namespace
     }
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
-    __attribute__((target("avx2,fma"))) void gramF32Fma(const float* aT, int m, int K, float* G) { gramImpl(aT, m, K, G); }
-    __attribute__((target("avx2,fma"))) void gramF64Fma(const double* aT, int m, int K, double* G) { gramImpl(aT, m, K, G); }
+    __attribute__((target("avx2,fma"))) void gramF32Fma(const float* aT, int m, int K, float* G)
+    {
+        gramImpl(aT, m, K, G);
+    }
+    __attribute__((target("avx2,fma"))) void gramF64Fma(const double* aT, int m, int K, double* G)
+    {
+        gramImpl(aT, m, K, G);
+    }
     bool cpuFma()
     {
         static const bool ok = cpu::hasAvx2() && cpu::hasFma();
@@ -227,7 +234,8 @@ namespace
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((always_inline))
 #endif
-    inline double gemvRowImpl(const double* A, int r, int K, const double* x, int j)
+    inline double
+        gemvRowImpl(const double* A, int r, int K, const double* x, int j)
     {
         const int m3 = K & 3, NB = K - m3;
         const double* a = A + static_cast<size_t>(j) * K;
@@ -269,7 +277,8 @@ namespace
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((always_inline))
 #endif
-    inline void gemvRowsImpl(const double* A, int r, int K, const double* x, double* y, const char* rows)
+    inline void
+        gemvRowsImpl(const double* A, int r, int K, const double* x, double* y, const char* rows)
     {
         for (int j = 0; j < r; j++) {
             if (rows == nullptr || rows[j]) {
@@ -279,7 +288,8 @@ namespace
     }
 
 #if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
-    __attribute__((target("avx2,fma"))) void gemvRowsFma(const double* A, int r, int K, const double* x, double* y, const char* rows)
+    __attribute__((target("avx2,fma"))) void
+        gemvRowsFma(const double* A, int r, int K, const double* x, double* y, const char* rows)
     {
         gemvRowsImpl(A, r, K, x, y, rows);
     }
@@ -339,7 +349,6 @@ namespace
         return C;
     }
 
-
     template <typename T>
     int64_t argmaxFirst(const T* v, int64_t n)
     {
@@ -372,8 +381,14 @@ namespace
         return o;
     }
 
-    inline double vmin(double a, double b) { return a < b ? a : b; } // _mm256_min_pd(a, b)
-    inline double vmax(double a, double b) { return a > b ? a : b; } // _mm256_max_pd(a, b)
+    inline double vmin(double a, double b)
+    {
+        return a < b ? a : b;
+    } // _mm256_min_pd(a, b)
+    inline double vmax(double a, double b)
+    {
+        return a > b ? a : b;
+    } // _mm256_max_pd(a, b)
 
     /** cmp_merge with indices: lanes in mask take the max, the others the min; an index follows its key. */
     void cmpMerge(KV& v, const int* perm, unsigned mask)
@@ -454,7 +469,7 @@ namespace
                 }
             }
         }
-        for (auto& r : v) {
+        for (auto& r: v) {
             sortReg4(r);
         }
         for (int per = 2; per <= numVecs; per *= 2) {
@@ -522,12 +537,17 @@ namespace
     }
 
     /** One scalar step of the partitions' prologue. */
-    void scalarStep(const double* arr, uint64_t* arg, int64_t& left, int64_t& right, double pivot, double& smallest,
+    void scalarStep(const double* arr,
+                    uint64_t* arg,
+                    int64_t& left,
+                    int64_t& right,
+                    double pivot,
+                    double& smallest,
                     double& biggest)
     {
         const double x = arr[arg[left]];
         smallest = x < smallest ? x : smallest; // std::min(smallest, x, a < b)
-        biggest = biggest < x ? x : biggest;    // std::max(biggest, x, a < b)
+        biggest = biggest < x ? x : biggest; // std::max(biggest, x, a < b)
         if (!(x < pivot)) {
             std::swap(arg[left], arg[--right]);
         } else {
@@ -535,8 +555,8 @@ namespace
         }
     }
 
-    int64_t argPartition(const double* arr, uint64_t* arg, int64_t left, int64_t right, double pivot, double& smallest,
-                         double& biggest)
+    int64_t argPartition(
+        const double* arr, uint64_t* arg, int64_t left, int64_t right, double pivot, double& smallest, double& biggest)
     {
         for (int64_t i = (right - left) % 4; i > 0; --i) {
             scalarStep(arr, arg, left, right, pivot, smallest, biggest);
@@ -580,8 +600,8 @@ namespace
         return l_store;
     }
 
-    int64_t argPartitionUnrolled(const double* arr, uint64_t* arg, int64_t left, int64_t right, double pivot,
-                                 double& smallest, double& biggest)
+    int64_t argPartitionUnrolled(
+        const double* arr, uint64_t* arg, int64_t left, int64_t right, double pivot, double& smallest, double& biggest)
     {
         constexpr int U = 4;
         if (right - left <= 8 * U * 4) {
@@ -651,7 +671,8 @@ namespace
         double pivot;
         if (right - left >= 4) {
             const int64_t size = (right - left) / 4;
-            double s[4] = {arr[arg[left + size]], arr[arg[left + 2 * size]], arr[arg[left + 3 * size]], arr[arg[left + 4 * size]]};
+            double s[4] = {
+                arr[arg[left + size]], arr[arg[left + 2 * size]], arr[arg[left + 3 * size]], arr[arg[left + 4 * size]]};
             std::sort(s, s + 4);
             pivot = s[2];
         } else {
@@ -673,7 +694,7 @@ std::vector<int64_t> npArgsort(const std::vector<double>& a)
 {
     const int64_t n = static_cast<int64_t>(a.size());
     std::vector<uint64_t> arg(static_cast<size_t>(n));
-    std::iota(arg.begin(), arg.end(), uint64_t{0});
+    std::iota(arg.begin(), arg.end(), uint64_t {0});
     if (n > 1 && !std::is_sorted(a.begin(), a.end())) {
         argsortRec(a.data(), arg.data(), 0, n - 1, 2 * static_cast<int64_t>(std::log2(static_cast<double>(n))));
     }
@@ -704,20 +725,45 @@ namespace
         return ans;
     }
 
-    constexpr double NDTR_P[] = {2.46196981473530512524E-10, 5.64189564831068821977E-1, 7.46321056442269912687E0,
-                                 4.86371970985681366614E1,   1.96520832956077098242E2,  5.26445194995477358631E2,
-                                 9.34528527171957607540E2,   1.02755188689515710272E3,  5.57535335369399327526E2};
-    constexpr double NDTR_Q[] = {1.32281951154744992508E1, 8.67072140885989742329E1, 3.54937778887819891062E2,
-                                 9.75708501743205489753E2, 1.82390916687909736289E3, 2.24633760818710981792E3,
-                                 1.65666309194161350182E3, 5.57535340817727675546E2};
-    constexpr double NDTR_R[] = {5.64189583547755073984E-1, 1.27536670759978104416E0, 5.01905042251180477414E0,
-                                 6.16021097993053585195E0,  7.40974269950448939160E0, 2.97886665372100240670E0};
-    constexpr double NDTR_S[] = {2.26052863220117276590E0, 9.39603524938001434673E0, 1.20489539808096656605E1,
-                                 1.70814450747565897222E1, 9.60896809063285878198E0, 3.36907645100081516050E0};
-    constexpr double NDTR_T[] = {9.60497373987051638749E0, 9.00260197203842689217E1, 2.23200534594684319226E3,
-                                 7.00332514112805075473E3, 5.55923013010394962768E4};
-    constexpr double NDTR_U[] = {3.35617141647503099647E1, 5.21357949780152679795E2, 4.59432382970980127987E3,
-                                 2.26290000613890934246E4, 4.92673942608635921086E4};
+    constexpr double NDTR_P[] = {2.46196981473530512524E-10,
+                                 5.64189564831068821977E-1,
+                                 7.46321056442269912687E0,
+                                 4.86371970985681366614E1,
+                                 1.96520832956077098242E2,
+                                 5.26445194995477358631E2,
+                                 9.34528527171957607540E2,
+                                 1.02755188689515710272E3,
+                                 5.57535335369399327526E2};
+    constexpr double NDTR_Q[] = {1.32281951154744992508E1,
+                                 8.67072140885989742329E1,
+                                 3.54937778887819891062E2,
+                                 9.75708501743205489753E2,
+                                 1.82390916687909736289E3,
+                                 2.24633760818710981792E3,
+                                 1.65666309194161350182E3,
+                                 5.57535340817727675546E2};
+    constexpr double NDTR_R[] = {5.64189583547755073984E-1,
+                                 1.27536670759978104416E0,
+                                 5.01905042251180477414E0,
+                                 6.16021097993053585195E0,
+                                 7.40974269950448939160E0,
+                                 2.97886665372100240670E0};
+    constexpr double NDTR_S[] = {2.26052863220117276590E0,
+                                 9.39603524938001434673E0,
+                                 1.20489539808096656605E1,
+                                 1.70814450747565897222E1,
+                                 9.60896809063285878198E0,
+                                 3.36907645100081516050E0};
+    constexpr double NDTR_T[] = {9.60497373987051638749E0,
+                                 9.00260197203842689217E1,
+                                 2.23200534594684319226E3,
+                                 7.00332514112805075473E3,
+                                 5.55923013010394962768E4};
+    constexpr double NDTR_U[] = {3.35617141647503099647E1,
+                                 5.21357949780152679795E2,
+                                 4.59432382970980127987E3,
+                                 2.26290000613890934246E4,
+                                 4.92673942608635921086E4};
     constexpr double MAXLOG = 7.097827128933839730962063185871E2;
 
     double cephesErf(double x);
@@ -966,7 +1012,7 @@ std::vector<int> fclusterAverage(const std::vector<double>& y, int m, double t)
         throw std::invalid_argument("fclusterAverage: condensed matrix size mismatch");
     }
     std::vector<int> T = clusterDist(linkageAverage(y, m), t, m);
-    for (int& v : T) {
+    for (int& v: T) {
         v -= 1;
     }
     return T;
@@ -975,9 +1021,18 @@ std::vector<int> fclusterAverage(const std::vector<double>& y, int m, double t)
 // ----------------------------------------------------------------------------------------------- scipy LSAP
 namespace
 {
-    int64_t augmentingPath(int64_t nc, const double* cost, std::vector<double>& u, std::vector<double>& v,
-                           std::vector<int64_t>& path, std::vector<int64_t>& row4col, std::vector<double>& spc, int64_t i,
-                           std::vector<char>& SR, std::vector<char>& SC, std::vector<int64_t>& remaining, double* p_minVal)
+    int64_t augmentingPath(int64_t nc,
+                           const double* cost,
+                           std::vector<double>& u,
+                           std::vector<double>& v,
+                           std::vector<int64_t>& path,
+                           std::vector<int64_t>& row4col,
+                           std::vector<double>& spc,
+                           int64_t i,
+                           std::vector<char>& SR,
+                           std::vector<char>& SC,
+                           std::vector<int64_t>& remaining,
+                           double* p_minVal)
     {
         double minVal = 0;
         int64_t num_remaining = nc;
@@ -1022,7 +1077,8 @@ namespace
     }
 } // namespace
 
-void linearSumAssignment(const std::vector<double>& cost_in, int nr_in, int nc_in, std::vector<int>& rows, std::vector<int>& cols)
+void linearSumAssignment(
+    const std::vector<double>& cost_in, int nr_in, int nc_in, std::vector<int>& rows, std::vector<int>& cols)
 {
     rows.clear();
     cols.clear();
@@ -1042,7 +1098,7 @@ void linearSumAssignment(const std::vector<double>& cost_in, int nr_in, int nc_i
         cost.swap(t);
         std::swap(nr, nc);
     }
-    for (double c : cost) {
+    for (double c: cost) {
         if (c != c || c == -INF) {
             throw std::invalid_argument("linearSumAssignment: invalid cost");
         }
@@ -1052,7 +1108,8 @@ void linearSumAssignment(const std::vector<double>& cost_in, int nr_in, int nc_i
     std::vector<char> SR(nr), SC(nc);
     for (int64_t curRow = 0; curRow < nr; curRow++) {
         double minVal;
-        const int64_t sink = augmentingPath(nc, cost.data(), u, v, path, row4col, spc, curRow, SR, SC, remaining, &minVal);
+        const int64_t sink =
+            augmentingPath(nc, cost.data(), u, v, path, row4col, spc, curRow, SR, SC, remaining, &minVal);
         if (sink < 0) {
             throw std::invalid_argument("linearSumAssignment: infeasible cost matrix");
         }
@@ -1081,7 +1138,7 @@ void linearSumAssignment(const std::vector<double>& cost_in, int nr_in, int nc_i
         std::vector<int64_t> order(nr);
         std::iota(order.begin(), order.end(), 0);
         std::sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return col4row[a] < col4row[b]; });
-        for (int64_t q : order) {
+        for (int64_t q: order) {
             rows.push_back(static_cast<int>(col4row[q]));
             cols.push_back(static_cast<int>(q));
         }
@@ -1111,11 +1168,11 @@ namespace
     std::vector<int64_t> bincount(const std::vector<int64_t>& x, int64_t minlength)
     {
         int64_t n = minlength;
-        for (int64_t v : x) {
+        for (int64_t v: x) {
             n = std::max(n, v + 1);
         }
         std::vector<int64_t> c(static_cast<size_t>(n), 0);
-        for (int64_t v : x) {
+        for (int64_t v: x) {
             c[v]++;
         }
         return c;
@@ -1125,38 +1182,38 @@ namespace
 
 std::vector<double> groupWindowDistances(const GroupWindow& w, int E, int K, double lam)
 {
-        const int m = static_cast<int>(w.sel.size());
-        // Dm = 1 - e @ e.T (float32 SSYRK)
-        std::vector<float> Dm = gramRows(w.emb.data(), m, E);
-        for (float& v : Dm) {
-            v = 1.0f - v;
-        }
-        if (lam > 0) {
-            std::vector<float> pn(w.probs.begin(), w.probs.end());
-            for (int i = 0; i < m; i++) {
-                float* row = &pn[static_cast<size_t>(i) * K];
-                const float nn = std::max(npNorm(row, K), 1e-9f);
-                for (int k = 0; k < K; k++) {
-                    row[k] = row[k] / nn;
-                }
-            }
-            const std::vector<float> Gp = gramRows(pn.data(), m, K);
-            const float lamf = static_cast<float>(lam);
-            for (size_t q = 0; q < Dm.size(); q++) {
-                Dm[q] = Dm[q] + lamf * (1.0f - Gp[q]);
-            }
-        }
-        // np.clip((Dm + Dm.T) / 2, 0, None) on a symmetric matrix, diagonal 0, squareform -> float64
-        std::vector<double> y;
-        y.reserve(static_cast<size_t>(m) * (m - 1) / 2);
+    const int m = static_cast<int>(w.sel.size());
+    // Dm = 1 - e @ e.T (float32 SSYRK)
+    std::vector<float> Dm = gramRows(w.emb.data(), m, E);
+    for (float& v: Dm) {
+        v = 1.0f - v;
+    }
+    if (lam > 0) {
+        std::vector<float> pn(w.probs.begin(), w.probs.end());
         for (int i = 0; i < m; i++) {
-            for (int j = i + 1; j < m; j++) {
-                const float a = Dm[static_cast<size_t>(i) * m + j];
-                const float s = (a + a) / 2.0f;
-                y.push_back(static_cast<double>(s >= 0.0f ? s : 0.0f));
+            float* row = &pn[static_cast<size_t>(i) * K];
+            const float nn = std::max(npNorm(row, K), 1e-9f);
+            for (int k = 0; k < K; k++) {
+                row[k] = row[k] / nn;
             }
         }
-        return y;
+        const std::vector<float> Gp = gramRows(pn.data(), m, K);
+        const float lamf = static_cast<float>(lam);
+        for (size_t q = 0; q < Dm.size(); q++) {
+            Dm[q] = Dm[q] + lamf * (1.0f - Gp[q]);
+        }
+    }
+    // np.clip((Dm + Dm.T) / 2, 0, None) on a symmetric matrix, diagonal 0, squareform -> float64
+    std::vector<double> y;
+    y.reserve(static_cast<size_t>(m) * (m - 1) / 2);
+    for (int i = 0; i < m; i++) {
+        for (int j = i + 1; j < m; j++) {
+            const float a = Dm[static_cast<size_t>(i) * m + j];
+            const float s = (a + a) / 2.0f;
+            y.push_back(static_cast<double>(s >= 0.0f ? s : 0.0f));
+        }
+    }
+    return y;
 }
 
 namespace
@@ -1179,9 +1236,9 @@ namespace
         int64_t n_glob = 0;
         const double W = P.W;
         std::vector<size_t> order(P.wins.size());
-        std::iota(order.begin(), order.end(), size_t{0});
+        std::iota(order.begin(), order.end(), size_t {0});
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return P.wins[a].t0 < P.wins[b].t0; });
-        for (size_t wi : order) {
+        for (size_t wi: order) {
             const GroupWindow& w = P.wins[wi];
             const int m = static_cast<int>(w.sel.size());
             if (m == 0) {
@@ -1204,7 +1261,8 @@ namespace
                 std::vector<double> ov(static_cast<size_t>(nl) * ng, 0.0), cost(ov.size());
                 for (int i = 0; i < m; i++) {
                     if (prev[i] >= 0) {
-                        const int c = static_cast<int>(std::lower_bound(gids.begin(), gids.end(), prev[i]) - gids.begin());
+                        const int c =
+                            static_cast<int>(std::lower_bound(gids.begin(), gids.end(), prev[i]) - gids.begin());
                         ov[static_cast<size_t>(lab[i]) * ng + c] += 1.0;
                     }
                 }
@@ -1239,8 +1297,11 @@ namespace
     }
 
     /** _agglo([(me, 1.0), (mp, lam)], size, tau2). */
-    std::vector<int64_t> agglo(std::vector<std::pair<std::vector<double>, double>> spaces, const std::vector<int>& dims,
-                               std::vector<double> size, double tau2, int cap = 600)
+    std::vector<int64_t> agglo(std::vector<std::pair<std::vector<double>, double>> spaces,
+                               const std::vector<int>& dims,
+                               std::vector<double> size,
+                               double tau2,
+                               int cap = 600)
     {
         std::vector<std::pair<std::vector<double>*, std::pair<int, double>>> sp;
         for (size_t s = 0; s < spaces.size(); s++) {
@@ -1250,12 +1311,12 @@ namespace
         }
         const int M = static_cast<int>(size.size());
         std::vector<int64_t> lab(M);
-        std::iota(lab.begin(), lab.end(), int64_t{0});
+        std::iota(lab.begin(), lab.end(), int64_t {0});
         if (M < 2) {
             return lab;
         }
         std::vector<double> Dm(static_cast<size_t>(M) * M, 0.0);
-        for (auto& [m, dw] : sp) { // sum(w * (1 - m @ m.T)) starting from 0
+        for (auto& [m, dw]: sp) { // sum(w * (1 - m @ m.T)) starting from 0
             const std::vector<double> G = gramRows(m->data(), M, dw.first);
             for (size_t q = 0; q < Dm.size(); q++) {
                 Dm[q] = Dm[q] + dw.second * (1.0 - G[q]);
@@ -1310,7 +1371,7 @@ namespace
                 break;
             }
             const double si = size[i], sj = size[j];
-            for (auto& [m, dw] : sp) {
+            for (auto& [m, dw]: sp) {
                 const int D = dw.first;
                 for (int e = 0; e < D; e++) {
                     double& a = (*m)[static_cast<size_t>(i) * D + e];
@@ -1319,7 +1380,7 @@ namespace
             }
             size[i] = si + sj;
             alive[j] = 0;
-            for (auto& l : lab) {
+            for (auto& l: lab) {
                 if (l == j) {
                     l = i;
                 }
@@ -1329,7 +1390,7 @@ namespace
                 Dm[static_cast<size_t>(t) * M + j] = INF;
             }
             std::fill(d.begin(), d.end(), 0.0);
-            for (auto& [m, dw] : sp) { // m @ m[i] (GEMV; M >= 2), only where the result is used
+            for (auto& [m, dw]: sp) { // m @ m[i] (GEMV; M >= 2), only where the result is used
                 const int D = dw.first;
                 dgemvT(m->data(), M, D, m->data() + static_cast<size_t>(i) * D, g.data(), alive.data());
                 for (int t = 0; t < M; t++) {
@@ -1363,8 +1424,12 @@ namespace
         return lab;
     }
 
-    std::vector<int64_t> groupTracklet(const GroupPredictions& P, const std::vector<double>& on, double tau1, double tau2,
-                                       double lam, std::vector<int64_t>* chain)
+    std::vector<int64_t> groupTracklet(const GroupPredictions& P,
+                                       const std::vector<double>& on,
+                                       double tau1,
+                                       double tau2,
+                                       double lam,
+                                       std::vector<int64_t>* chain)
     {
         std::vector<int64_t> tr = groupChain(P, on, tau1, lam);
         if (chain != nullptr) {
@@ -1398,13 +1463,14 @@ namespace
         }
         normaliseRows(Pm, ni, K);
         std::vector<double> size(M, 0.0);
-        for (int64_t v : inv) {
+        for (int64_t v: inv) {
             size[v] += 1.0;
         }
         std::vector<double> me(static_cast<size_t>(M) * E, 0.0), mp(static_cast<size_t>(M) * K, 0.0);
         for (int64_t r = 0; r < ni; r++) { // np.add.at, in order
             for (int e = 0; e < E; e++) {
-                me[static_cast<size_t>(inv[r]) * E + e] += static_cast<double>(P.emb[static_cast<size_t>(idx[r]) * E + e]);
+                me[static_cast<size_t>(inv[r]) * E + e] +=
+                    static_cast<double>(P.emb[static_cast<size_t>(idx[r]) * E + e]);
             }
             for (int k = 0; k < K; k++) {
                 mp[static_cast<size_t>(inv[r]) * K + k] += Pm[static_cast<size_t>(r) * K + k];
@@ -1426,7 +1492,8 @@ namespace
         return out;
     }
 
-    std::vector<double> trackStats(const std::vector<double>& on, const std::vector<double>& off, const std::vector<double>& pitch)
+    std::vector<double>
+        trackStats(const std::vector<double>& on, const std::vector<double>& off, const std::vector<double>& pitch)
     {
         const int64_t n = static_cast<int64_t>(pitch.size());
         std::vector<double> p(n);
@@ -1452,17 +1519,25 @@ namespace
             sq[i] = x * x;
         }
         const double sd = std::sqrt(npSum(sq.data(), n) / static_cast<double>(n));
-        return {mean, sd, *std::min_element(p.begin(), p.end()), *std::max_element(p.begin(), p.end()),
-                std::log1p(static_cast<double>(n)) / 5, poly};
+        return {mean,
+                sd,
+                *std::min_element(p.begin(), p.end()),
+                *std::max_element(p.begin(), p.end()),
+                std::log1p(static_cast<double>(n)) / 5,
+                poly};
     }
 
-    std::vector<double> trackLogits(const std::vector<int64_t>& ids, const GroupPredictions& P, const std::vector<double>& on,
-                                    const std::vector<double>& off, const std::vector<double>& pitch,
-                                    const std::vector<TrackHeadLayer>& th, double alpha)
+    std::vector<double> trackLogits(const std::vector<int64_t>& ids,
+                                    const GroupPredictions& P,
+                                    const std::vector<double>& on,
+                                    const std::vector<double>& off,
+                                    const std::vector<double>& pitch,
+                                    const std::vector<TrackHeadLayer>& th,
+                                    double alpha)
     {
         const int K = P.K;
         std::vector<double> pn(K, 0.0);
-        for (int64_t i : ids) { // .sum(0): row by row
+        for (int64_t i: ids) { // .sum(0): row by row
             for (int k = 0; k < K; k++) {
                 pn[k] = pn[k] + static_cast<double>(P.probs[static_cast<size_t>(i) * K + k]);
             }
@@ -1477,7 +1552,7 @@ namespace
         }
         const int D = P.D;
         std::vector<double> x(D, 0.0);
-        for (int64_t i : ids) {
+        for (int64_t i: ids) {
             for (int d = 0; d < D; d++) {
                 x[d] = x[d] + static_cast<double>(P.h[static_cast<size_t>(i) * D + d]);
             }
@@ -1504,7 +1579,7 @@ namespace
                 y[o] = y[o] + L.b[o];
             }
             if (li + 1 < th.size()) {
-                for (double& v : y) {
+                for (double& v: y) {
                     v = (0.5 * v) * (1.0 + cephesErf(v / sqrt2));
                 }
             }
@@ -1524,7 +1599,8 @@ namespace
         return z;
     }
 
-    std::vector<int64_t> absorbSmall(std::vector<int64_t> inv, const std::vector<double>& emb, int E, double frac, double tau_a)
+    std::vector<int64_t>
+        absorbSmall(std::vector<int64_t> inv, const std::vector<double>& emb, int E, double frac, double tau_a)
     {
         const int64_t n = static_cast<int64_t>(inv.size());
         if (n == 0 || frac <= 0 || tau_a <= 0) {
@@ -1540,7 +1616,7 @@ namespace
                 break;
             }
             std::vector<double> size(M, 0.0);
-            for (int64_t v : lab) {
+            for (int64_t v: lab) {
                 size[v] += 1.0;
             }
             std::vector<double> cen(static_cast<size_t>(M) * E, 0.0);
@@ -1555,7 +1631,7 @@ namespace
                 }
             }
             bool done = true;
-            for (int64_t t : npArgsort(size)) {
+            for (int64_t t: npArgsort(size)) {
                 const double s = size[t] / static_cast<double>(n);
                 if (s >= frac) {
                     break;
@@ -1608,10 +1684,14 @@ namespace
     }
 } // namespace
 
-std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions& P, const std::vector<double>& on,
-                                                          const std::vector<double>& off, const std::vector<double>& pitch,
-                                                          const std::vector<TrackHeadLayer>& th, const GroupDecodeParams& prm,
-                                                          const std::vector<double>& credit, GroupDecodeTrace* trace)
+std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions& P,
+                                                          const std::vector<double>& on,
+                                                          const std::vector<double>& off,
+                                                          const std::vector<double>& pitch,
+                                                          const std::vector<TrackHeadLayer>& th,
+                                                          const GroupDecodeParams& prm,
+                                                          const std::vector<double>& credit,
+                                                          GroupDecodeTrace* trace)
 {
     const int n = static_cast<int>(on.size());
     if (n == 0) {
@@ -1697,7 +1777,7 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
             normaliseRows(pk, nk, K);
             std::vector<double> pnn = pr;
             normaliseRows(pnn, ni, K);
-            for (double& v : pnn) { // `lam * (pn / ...) @ pm.T` parses as (lam * pn) @ pm.T
+            for (double& v: pnn) { // `lam * (pn / ...) @ pm.T` parses as (lam * pn) @ pm.T
                 v = prm.lam * v;
             }
             const std::vector<double> sp = matMulT(pnn.data(), static_cast<int>(ni), K, pk.data(), nk);
@@ -1730,7 +1810,7 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
         big.push_back(argmaxFirst(size.data(), static_cast<int64_t>(size.size())));
     }
     std::vector<char> isbig(T, 0);
-    for (int64_t b : big) {
+    for (int64_t b: big) {
         isbig[b] = 1;
     }
     const int nb = static_cast<int>(big.size());
@@ -1745,7 +1825,7 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
         if (!isbig[t] && size[t] > 0) {
             const std::vector<double> s = matVec(bign.data(), nb, K, &src_v[static_cast<size_t>(t) * K]);
             const int64_t to = big[argmaxFirst(s.data(), nb)];
-            for (auto& v : inv) {
+            for (auto& v: inv) {
                 if (v == t) {
                     v = to;
                 }
@@ -1766,7 +1846,7 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
     unique(inv, ts, dummy);
     std::vector<std::pair<int, std::vector<int>>> out;
     std::map<int, size_t> pos;
-    for (int64_t t : ts) {
+    for (int64_t t: ts) {
         std::vector<int64_t> ids;
         for (int64_t r = 0; r < ni; r++) {
             if (inv[r] == t) {
@@ -1801,7 +1881,7 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
             out.emplace_back(k, std::vector<int>(ids.begin(), ids.end()));
         }
     }
-    for (auto& [k, ids] : out) {
+    for (auto& [k, ids]: out) {
         std::sort(ids.begin(), ids.end());
     }
     return out;

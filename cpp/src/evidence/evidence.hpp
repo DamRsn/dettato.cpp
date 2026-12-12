@@ -14,9 +14,9 @@ class ModelFile;
 /** A note after the evidence repair (EvidenceRepairer.apply in the Python package). */
 struct RepairedNote {
     double onset, offset; // s, rounded to 1e-4 as Python's round(x, 4)
-    int pitch;            // MIDI
-    bool inserted;        // proposed by the repairer, not transcribed
-    float score;          // P(keep) for a kept note (1 when its window passed through unchanged), P(missing) for an insertion
+    int pitch; // MIDI
+    bool inserted; // proposed by the repairer, not transcribed
+    float score; // P(keep) for a kept note (1 when its window passed through unchanged), P(missing) for an insertion
 };
 
 struct RepairInfo {
@@ -56,8 +56,8 @@ public:
      * EvidenceRepairer.apply returns them: the kept transcribed notes in input order (sorted by onset, pitch), then the
      * insertions in proposal order; times rounded to 1e-4.
      */
-    std::vector<RepairedNote> repair(const Maps& maps, const std::vector<TranscribedNote>& notes, TapSink& sink,
-                                     RepairInfo* info) const;
+    std::vector<RepairedNote>
+        repair(const Maps& maps, const std::vector<TranscribedNote>& notes, TapSink& sink, RepairInfo* info) const;
 
     ev::RepairerNet& net() const { return *mNet; }
     /** Notes of the last repair() whose hidden vectors the sink had not kept (zeros used); 0 unless the store's

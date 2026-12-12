@@ -19,13 +19,13 @@ struct DrumTiming;
 /** One drum hit, as dettato.drums.DrumTranscriber.transcribe returns it (onset / offset / velocity rounded the same way). */
 struct DrumHit {
     double onset, offset; // seconds
-    int pitch;            // GM drum key; timpani hits are on keys 41-53, the key being the drum's pitch
-    float velocity;       // 0..1
+    int pitch; // GM drum key; timpani hits are on keys 41-53, the key being the drum's pitch
+    float velocity; // 0..1
 };
 
 /** DrumTranscriber.last_info: the router value and the model that wrote the hits. */
 struct DrumInfo {
-    float router = 0;  // NaN when the input was too short to transcribe (Python: None)
+    float router = 0; // NaN when the input was too short to transcribe (Python: None)
     std::string model; // "drum-kit" or "orchestral" ("" when nothing ran)
 };
 
@@ -67,15 +67,21 @@ public:
      * reference resamples the level-normalised signal; resampling is linear, so audio16k times the level gain is the
      * same signal up to float rounding.
      */
-    std::vector<DrumHit> transcribe(const float* audio44k, size_t n, const float* audio16k, size_t n16, DrumInfo* info) const;
+    std::vector<DrumHit>
+        transcribe(const float* audio44k, size_t n, const float* audio16k, size_t n16, DrumInfo* info) const;
 
     /**
      * The same with the parity tool's hooks: x16 replaces the internal 44.1 -> 16 kHz resampler (Python's soxr output),
      * taps collects intermediate tensors, timing the time per part; any may be null. all_models runs the drum-kit
      * network even when the router does not use it.
      */
-    std::vector<DrumHit> transcribe(const float* audio44k, size_t n, DrumInfo* info, const std::vector<float>* x16,
-                                    DrumTaps* taps, DrumTiming* timing, bool all_models) const;
+    std::vector<DrumHit> transcribe(const float* audio44k,
+                                    size_t n,
+                                    DrumInfo* info,
+                                    const std::vector<float>* x16,
+                                    DrumTaps* taps,
+                                    DrumTiming* timing,
+                                    bool all_models) const;
 
     const DrumFeatures& features() const { return *mFeatures; }
     const DrumNets& nets() const { return *mNets; }

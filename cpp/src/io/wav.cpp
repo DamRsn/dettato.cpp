@@ -19,7 +19,8 @@ Audio readWav(const std::string& path)
     auto u16 = [&](size_t o) { return static_cast<uint32_t>(d[o] | (d[o + 1] << 8)); };
     auto u32 = [&](size_t o) { return u16(o) | (u16(o + 2) << 16); };
     DTT_CHECK(d.size() >= 12 && std::memcmp(d.data(), "RIFF", 4) == 0 && std::memcmp(d.data() + 8, "WAVE", 4) == 0,
-              "%s is not a WAV file (convert other formats with: ffmpeg -i in.mp3 out.wav)", path.c_str());
+              "%s is not a WAV file (convert other formats with: ffmpeg -i in.mp3 out.wav)",
+              path.c_str());
     uint32_t fmt = 0, ch = 0, rate = 0, bits = 0;
     size_t data = 0, data_len = 0;
     for (size_t o = 12; o + 8 <= d.size();) {
@@ -39,8 +40,12 @@ Audio readWav(const std::string& path)
         o += 8 + len + (len & 1);
     }
     DTT_CHECK(data != 0 && ch > 0 && rate > 0, "%s: no fmt/data chunk", path.c_str());
-    DTT_CHECK((fmt == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) || (fmt == 3 && (bits == 32 || bits == 64)),
-              "%s: unsupported WAV encoding (format %u, %u bits)", path.c_str(), fmt, bits);
+    DTT_CHECK((fmt == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32))
+                  || (fmt == 3 && (bits == 32 || bits == 64)),
+              "%s: unsupported WAV encoding (format %u, %u bits)",
+              path.c_str(),
+              fmt,
+              bits);
     const size_t bps = bits / 8, frames = data_len / (bps * ch);
     Audio a;
     a.rate = rate;

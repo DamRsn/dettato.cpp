@@ -13,10 +13,10 @@ namespace dtt
 
 namespace
 {
-    constexpr int TABLE_RES = 4096;  // kernel samples per zero crossing
-    constexpr int ZEROS = 64;      // zero crossings each side of the kernel
-    constexpr double BETA = 7.0;   // Kaiser window (64 / 7.0 / 0.96: the closest to soxr HQ we found, 0.36% rel L2)
-    constexpr double PASS = 0.96;  // cutoff, fraction of the lower Nyquist
+    constexpr int TABLE_RES = 4096; // kernel samples per zero crossing
+    constexpr int ZEROS = 64; // zero crossings each side of the kernel
+    constexpr double BETA = 7.0; // Kaiser window (64 / 7.0 / 0.96: the closest to soxr HQ we found, 0.36% rel L2)
+    constexpr double PASS = 0.96; // cutoff, fraction of the lower Nyquist
 
     double besselI0(double x)
     {
@@ -57,9 +57,9 @@ std::vector<float> resample(const float* x, size_t n, double sr_in, double sr_ou
     }
     const size_t m = static_cast<size_t>(std::llround(static_cast<double>(n) * sr_out / sr_in));
     std::vector<float> y(m);
-    const double step = sr_in / sr_out;               // input samples per output sample
+    const double step = sr_in / sr_out; // input samples per output sample
     const double fc = PASS * std::min(1.0, sr_out / sr_in); // cutoff in units of the input Nyquist (zero-crossing rate)
-    const double half = ZEROS / fc;                    // kernel half width, input samples
+    const double half = ZEROS / fc; // kernel half width, input samples
     const double gain = fc;
     const auto& tab = kernelTable();
 
@@ -90,7 +90,7 @@ std::vector<float> resample(const float* x, size_t n, double sr_in, double sr_ou
             pool.emplace_back(work, a, b);
         }
     }
-    for (auto& t : pool) {
+    for (auto& t: pool) {
         t.join();
     }
     return y;

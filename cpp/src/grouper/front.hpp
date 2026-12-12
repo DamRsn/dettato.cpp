@@ -29,7 +29,7 @@ public:
     int extBins() const { return mHcqt.extendedBins(); }
     int shiftLo() const { return mShiftLo; } // HDemix comb bins = 3 lane + shiftLo
     int hdHarmonics() const { return mH; }
-    int hdFeatures() const;                  // H * (len(HD_K) + sus) + H
+    int hdFeatures() const; // H * (len(HD_K) + sus) + H
 
     /**
      * One window's audio (n samples) -> X (channels, T, bins): log HCQT -> PCEN -> standardise, and P (extBins, T): the
@@ -59,8 +59,16 @@ public:
      * front.rasters for one window: R channels-last (Tq, lanes, 4) (onsets, sustain, onset confidence, second-voice onsets),
      * plus each note's onset / end frame and lane (all N rows, padding included).
      */
-    static void rasters(const float* notes, const uint8_t* mask, int N, int Tq, int lanes, float fps, float* R, int* on,
-                        int* off, int* lane);
+    static void rasters(const float* notes,
+                        const uint8_t* mask,
+                        int N,
+                        int Tq,
+                        int lanes,
+                        float fps,
+                        float* R,
+                        int* on,
+                        int* off,
+                        int* lane);
 
 private:
     Hcqt mHcqt;

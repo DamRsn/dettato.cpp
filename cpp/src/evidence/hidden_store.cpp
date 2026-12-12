@@ -34,7 +34,7 @@ namespace
             }
         }
         f(0, std::min(n, per));
-        for (auto& t : th) {
+        for (auto& t: th) {
             t.join();
         }
     }
@@ -45,7 +45,9 @@ namespace
     }
 } // namespace
 
-HiddenStore::HiddenStore(const DecodeThresholds& th, int margin, int threads) : mTh(th), mM(margin)
+HiddenStore::HiddenStore(const DecodeThresholds& th, int margin, int threads)
+    : mTh(th)
+    , mM(margin)
 {
     const int hw = static_cast<int>(std::thread::hardware_concurrency());
     mThreads = threads > 0 ? threads : std::clamp(hw / 2, 1, 8);
@@ -296,11 +298,11 @@ HiddenStore::Stats HiddenStore::stats() const
     Stats s;
     s.ring_frames = mRingPeak;
     s.ring_bytes = mRingPeak * static_cast<size_t>(mL) * mC * sizeof(float);
-    for (const Lane& ln : mLanes) {
+    for (const Lane& ln: mLanes) {
         s.n_hidden += ln.h_t.size();
         s.n_prefix += ln.p_t.size();
-        s.store_bytes += (ln.h_t.capacity() + ln.p_t.capacity()) * sizeof(int) +
-                         (ln.h_i.capacity() + ln.p_i.capacity()) * sizeof(uint32_t);
+        s.store_bytes += (ln.h_t.capacity() + ln.p_t.capacity()) * sizeof(int)
+                         + (ln.h_i.capacity() + ln.p_i.capacity()) * sizeof(uint32_t);
     }
     s.store_bytes += mPool.size() * POOL_CHUNK * mC * sizeof(float);
     s.sums_bytes = mSum.size() * sizeof(double) + mFlags.size() + mH.size() * sizeof(float);

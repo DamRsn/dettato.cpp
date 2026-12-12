@@ -22,7 +22,8 @@ struct Cancelled : std::exception {
 #if defined(__GNUC__)
 __attribute__((format(printf, 1, 2)))
 #endif
-inline std::string format(const char* fmt, ...)
+inline std::string
+    format(const char* fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -41,11 +42,11 @@ inline std::string format(const char* fmt, ...)
 /** CPU threads when the caller did not choose: the physical performance cores this process may use (cpu_threads.cpp). */
 int defaultThreadCount();
 
-#define DTT_CHECK(cond, ...)                                                                                          \
-    do {                                                                                                              \
-        if (!(cond)) {                                                                                                \
-            throw ::dtt::Failure(::dtt::format(__VA_ARGS__));                                                         \
-        }                                                                                                             \
+#define DTT_CHECK(cond, ...)                                                                                           \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            throw ::dtt::Failure(::dtt::format(__VA_ARGS__));                                                          \
+        }                                                                                                              \
     } while (0)
 
 } // namespace dtt

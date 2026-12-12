@@ -34,7 +34,7 @@ struct TranscribedNote {
     double offset;
     int pitch;
     float conf; // the voice's onset probability at the onset frame
-    int slot;   // 1 or 2
+    int slot; // 1 or 2
 };
 
 /**
@@ -91,7 +91,11 @@ public:
      * 1 << TapSink::STEM; each must have been enabled at construction) go to sink window by window.
      * progress(fraction) returning false cancels (the call then throws Cancelled).
      */
-    Maps run(const float* audio, size_t n, double hop_frac, TapSink* sink, unsigned tap_mask,
+    Maps run(const float* audio,
+             size_t n,
+             double hop_frac,
+             TapSink* sink,
+             unsigned tap_mask,
              const std::function<bool(float)>& progress = {});
     struct RunOptions {
         double hop_frac = 0.25;
@@ -107,7 +111,8 @@ public:
     };
     Maps run(const float* audio, size_t n, const RunOptions& o);
 
-    Maps run(const float* audio, size_t n, double hop_frac, TapSink* sink, const std::function<bool(float)>& progress = {})
+    Maps run(
+        const float* audio, size_t n, double hop_frac, TapSink* sink, const std::function<bool(float)>& progress = {})
     {
         return run(audio, n, hop_frac, sink, (mTaps.hidden ? 1u << TapSink::HIDDEN : 0u), progress);
     }
@@ -131,16 +136,19 @@ private:
 class FanOutSink : public TapSink
 {
 public:
-    explicit FanOutSink(std::vector<TapSink*> sinks) : mSinks(std::move(sinks)) {}
+    explicit FanOutSink(std::vector<TapSink*> sinks)
+        : mSinks(std::move(sinks))
+    {
+    }
     void window(int tap, int g0, int a, int b, const float* w, const float* data, int C, int L, int Fw) override
     {
-        for (TapSink* s : mSinks) {
+        for (TapSink* s: mSinks) {
             s->window(tap, g0, a, b, w, data, C, L, Fw);
         }
     }
     void framesFinal(int t0, int t1, const Maps& maps, const std::vector<float>& wsum) override
     {
-        for (TapSink* s : mSinks) {
+        for (TapSink* s: mSinks) {
             s->framesFinal(t0, t1, maps, wsum);
         }
     }

@@ -28,7 +28,7 @@ namespace dtt::ev
 class RepairerNet
 {
 public:
-    static constexpr int N_CONT = 110;                 // the continuous features
+    static constexpr int N_CONT = 110; // the continuous features
     static constexpr int N_DON = 201, N_DR = 161, N_INS_P = 49, N_INS_T = 401, N_DUR = 128, N_SLOT = 2;
     static constexpr int N_INS = 1 + N_INS_P + N_INS_T + N_DUR; // 579 per slot
     static constexpr int N_OUT = 1 + N_DON + N_DR + N_SLOT * N_INS; // 1521: keep, don, dur, ins slot 0, ins slot 1
@@ -46,7 +46,13 @@ public:
     void contFeatures(int n, const float* on, const float* dur, const int* pitch, float* out) const;
 
     /** One window -> (n, N_OUT) logits. ev: (n, 769). With debug on, the intermediate tensors are kept (debug()). */
-    void run(int n, const int* pitch, const int* vel, const float* on, const float* dur, const float* ev, std::vector<float>& out);
+    void run(int n,
+             const int* pitch,
+             const int* vel,
+             const float* on,
+             const float* dur,
+             const float* ev,
+             std::vector<float>& out);
 
     /** Queries per attention chunk (default Q_CHUNK; the parity tool sets small values to exercise the chunking). */
     void setQueryChunk(int q) { mQChunk = q; }
@@ -69,12 +75,13 @@ public:
         int nodes_max = 0;
     };
     const Stats& stats() const { return mStats; }
-    void resetStats() { mStats = Stats{}; }
+    void resetStats() { mStats = Stats {}; }
 
 private:
     struct Graph;
     void build(int Np);
-    ggml_tensor* block(ggml_context* ctx, ggml_tensor* x, int i, ggml_tensor* C3, ggml_tensor* S3, ggml_tensor* mask, int Np);
+    ggml_tensor*
+        block(ggml_context* ctx, ggml_tensor* x, int i, ggml_tensor* C3, ggml_tensor* S3, ggml_tensor* mask, int Np);
 
     const Backend& mBe;
     int mD, mLayers, mHeads, mHd, mFfh, mNEv, mUsed, mMaxWin;

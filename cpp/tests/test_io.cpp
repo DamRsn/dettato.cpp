@@ -117,11 +117,12 @@ void put32(std::vector<unsigned char>& d, uint32_t v)
 }
 
 /** A WAV file with `fmt` (1 = PCM, 3 = float), the given sample bytes. */
-std::filesystem::path writeWav(const std::string& name, int fmt, int ch, int rate, int bits, const std::vector<unsigned char>& data)
+std::filesystem::path
+    writeWav(const std::string& name, int fmt, int ch, int rate, int bits, const std::vector<unsigned char>& data)
 {
     std::vector<unsigned char> d = {'R', 'I', 'F', 'F'};
     put32(d, static_cast<uint32_t>(36 + data.size()));
-    for (char c : std::string("WAVEfmt ")) {
+    for (char c: std::string("WAVEfmt ")) {
         d.push_back(static_cast<unsigned char>(c));
     }
     put32(d, 16);
@@ -131,13 +132,14 @@ std::filesystem::path writeWav(const std::string& name, int fmt, int ch, int rat
     put32(d, static_cast<uint32_t>(rate * ch * bits / 8));
     put16(d, static_cast<uint32_t>(ch * bits / 8));
     put16(d, static_cast<uint32_t>(bits));
-    for (char c : std::string("data")) {
+    for (char c: std::string("data")) {
         d.push_back(static_cast<unsigned char>(c));
     }
     put32(d, static_cast<uint32_t>(data.size()));
     d.insert(d.end(), data.begin(), data.end());
     const auto p = tempFile(name);
-    std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(d.data()), static_cast<std::streamsize>(d.size()));
+    std::ofstream(p, std::ios::binary)
+        .write(reinterpret_cast<const char*>(d.data()), static_cast<std::streamsize>(d.size()));
     return p;
 }
 } // namespace
@@ -160,7 +162,7 @@ TEST_CASE("writeMidi: a type-1 file at 480 ticks per quarter, 120 BPM", "[pure][
     CHECK(m.tracks[1].program == 0);
     CHECK(m.tracks[2].name == "drums");
     REQUIRE(m.notes.size() == 3);
-    for (const ParsedNote& n : m.notes) {
+    for (const ParsedNote& n: m.notes) {
         if (n.track == 1) {
             CHECK(n.channel == 0);
             if (n.pitch == 60) {
@@ -184,7 +186,7 @@ TEST_CASE("readWav: 16-bit stereo PCM is downmixed to mono", "[pure][wav]")
 {
     std::vector<unsigned char> data;
     for (int i = 0; i < 100; i++) {
-        put16(data, static_cast<uint16_t>(16384));          // L = 0.5
+        put16(data, static_cast<uint16_t>(16384)); // L = 0.5
         put16(data, static_cast<uint16_t>(-8192 & 0xffff)); // R = -0.25
     }
     const auto p = writeWav("s16.wav", 1, 2, 22050, 16, data);
@@ -192,7 +194,7 @@ TEST_CASE("readWav: 16-bit stereo PCM is downmixed to mono", "[pure][wav]")
     std::filesystem::remove(p);
     CHECK(a.rate == 22050.0);
     REQUIRE(a.samples.size() == 100);
-    for (float v : a.samples) {
+    for (float v: a.samples) {
         CHECK(v == 0.125f);
     }
 }
@@ -201,7 +203,7 @@ TEST_CASE("readWav: 32-bit float and 24-bit PCM", "[pure][wav]")
 {
     std::vector<unsigned char> f32;
     const float vals[3] = {0.25f, -1.0f, 0.75f};
-    for (float v : vals) {
+    for (float v: vals) {
         uint32_t u;
         std::memcpy(&u, &v, 4);
         put32(f32, u);

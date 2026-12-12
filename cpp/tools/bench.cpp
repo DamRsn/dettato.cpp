@@ -38,7 +38,10 @@ struct NullSink : TapSink {
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s MODEL.gguf AUDIO16K.npy [--device D] [--batch B] [--threads N] [--hop-frac F] [--taps none|hidden|both]\n", argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s MODEL.gguf AUDIO16K.npy [--device D] [--batch B] [--threads N] [--hop-frac F] [--taps none|hidden|both]\n",
+            argv[0]);
         return 2;
     }
     try {
@@ -48,9 +51,14 @@ int main(int argc, char** argv)
         const std::string taps = arg(argc, argv, "--taps", "hidden");
         const int B = std::stoi(arg(argc, argv, "--batch", "4"));
         const double hop_frac = std::stod(arg(argc, argv, "--hop-frac", "0.5"));
-        Transcriber tr(mf, be, B, LaneNet::Taps{taps != "none", taps == "both", false, arg(argc, argv, "--tap-f16", "0") == "1"});
-        std::printf("backend %s | load %.0f ms | graph %d nodes, compute buffer %.0f MB | batch %d\n", be.name().c_str(), ms(t_load),
-                    tr.net().nodes(), tr.net().computeBytes() / 1e6, B);
+        Transcriber tr(
+            mf, be, B, LaneNet::Taps {taps != "none", taps == "both", false, arg(argc, argv, "--tap-f16", "0") == "1"});
+        std::printf("backend %s | load %.0f ms | graph %d nodes, compute buffer %.0f MB | batch %d\n",
+                    be.name().c_str(),
+                    ms(t_load),
+                    tr.net().nodes(),
+                    tr.net().computeBytes() / 1e6,
+                    B);
         const auto audio = npy::load(argv[2]).f32();
         const double secs = audio.size() / 16000.0;
 
@@ -62,7 +70,8 @@ int main(int argc, char** argv)
         for (int rep = 0; rep < 3; rep++) {
             auto t = clk::now();
             for (int k = 0; k < B; k++) {
-                tr.windowHcqt(audio.data() + std::min(s0, audio.size() - std::min(audio.size(), W)), xin.data() + per * k);
+                tr.windowHcqt(audio.data() + std::min(s0, audio.size() - std::min(audio.size(), W)),
+                              xin.data() + per * k);
             }
             const double t_h = ms(t);
             t = clk::now();
@@ -79,8 +88,13 @@ int main(int argc, char** argv)
                 }
             }
             const double t_r = ms(t);
-            std::printf("batch of %d windows: hcqt %.1f ms (CPU, 1 thread), network %.1f ms, readback %.1f ms -> %.1f ms/window\n", B, t_h,
-                        t_n, t_r, (t_h + t_n + t_r) / B);
+            std::printf(
+                "batch of %d windows: hcqt %.1f ms (CPU, 1 thread), network %.1f ms, readback %.1f ms -> %.1f ms/window\n",
+                B,
+                t_h,
+                t_n,
+                t_r,
+                (t_h + t_n + t_r) / B);
         }
 
         NullSink sink;
@@ -88,8 +102,14 @@ int main(int argc, char** argv)
         const Maps maps = tr.run(audio.data(), audio.size(), hop_frac, taps != "none" ? &sink : nullptr);
         const double s = ms(t) / 1000.0;
         const auto lo = tr.layout(audio.size(), hop_frac);
-        std::printf("run: %.1f s audio, %zu windows (hop_frac %.2f): %.2f s = %.1f ms/window, RTF %.2f, %zu notes\n", secs,
-                    lo.starts.size(), hop_frac, s, 1000.0 * s / lo.starts.size(), secs / s, tr.notes(maps).size());
+        std::printf("run: %.1f s audio, %zu windows (hop_frac %.2f): %.2f s = %.1f ms/window, RTF %.2f, %zu notes\n",
+                    secs,
+                    lo.starts.size(),
+                    hop_frac,
+                    s,
+                    1000.0 * s / lo.starts.size(),
+                    secs / s,
+                    tr.notes(maps).size());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;

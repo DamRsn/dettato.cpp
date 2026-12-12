@@ -138,7 +138,8 @@ void tuning(const float* y, size_t n, double& cents_out, double& strength)
         win[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * i / (N_FFT - 1)));
     }
     const size_t nfr = 1 + (n - N_FFT) / HOP;
-    const std::vector<double> cents = npArange(1200.0 * std::log2(FMIN / 440.0), 1200.0 * std::log2(FMAX / 440.0), STEP_C);
+    const std::vector<double> cents =
+        npArange(1200.0 * std::log2(FMIN / 440.0), 1200.0 * std::log2(FMAX / 440.0), STEP_C);
     const size_t nc = cents.size();
     std::vector<double> f0(nc);
     for (size_t i = 0; i < nc; i++) {
@@ -172,7 +173,7 @@ void tuning(const float* y, size_t n, double& cents_out, double& strength)
     std::vector<float> ws;
     std::vector<float> frames(static_cast<size_t>(BLOCK) * N_FFT);
     std::vector<std::complex<float>> spec(static_cast<size_t>(BLOCK) * nb);
-    std::vector<float> S;   // (nb, frames) as numpy's S = |rfft|.T ** 0.5
+    std::vector<float> S; // (nb, frames) as numpy's S = |rfft|.T ** 0.5
     std::vector<float> sal; // (nc, frames)
     for (size_t b0 = 0; b0 < nfr; b0 += BLOCK) {
         const size_t nf = std::min<size_t>(BLOCK, nfr - b0);
@@ -185,7 +186,8 @@ void tuning(const float* y, size_t n, double& cents_out, double& strength)
         }
         pocketfft::shape_t shape = {nf, static_cast<size_t>(N_FFT)};
         pocketfft::stride_t sin = {static_cast<ptrdiff_t>(N_FFT * sizeof(float)), sizeof(float)};
-        pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)), sizeof(std::complex<float>)};
+        pocketfft::stride_t sout = {static_cast<ptrdiff_t>(nb * sizeof(std::complex<float>)),
+                                    sizeof(std::complex<float>)};
         pocketfft::r2c(shape, sin, sout, 1, pocketfft::FORWARD, frames.data(), spec.data(), 1.0f, 1);
         S.assign(static_cast<size_t>(nb) * nf, 0.0f);
         for (size_t k = 0; k < nf; k++) {
@@ -241,7 +243,7 @@ void tuning(const float* y, size_t n, double& cents_out, double& strength)
     for (size_t i = 0; i < cs.size(); i++) {
         const double re = (0.0 * cs[i]) - (twopi * 0.0); // (0 + 2 pi j)(c + 0j)
         const double im = 0.0 * 0.0 + twopi * cs[i];
-        const double er = re * scl100, ei = im * scl100;  // / 100 (Smith's division by 100 + 0j)
+        const double er = re * scl100, ei = im * scl100; // / 100 (Smith's division by 100 + 0j)
         const double ex = std::exp(er);
         const double cr = ex * std::cos(ei), ci = ex * std::sin(ei);
         const double w = ws[i];

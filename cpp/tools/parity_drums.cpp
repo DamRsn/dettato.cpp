@@ -69,7 +69,8 @@ double relL2(const float* a, const double* ref, size_t n, double* max_abs = null
     return std::sqrt(num / std::max(den, 1e-30));
 }
 
-void report(const std::string& name, const std::vector<float>& ours, const npy::Array& ref, double tol = -1, size_t n = 0)
+void report(
+    const std::string& name, const std::vector<float>& ours, const npy::Array& ref, double tol = -1, size_t n = 0)
 {
     if (tol < 0) {
         tol = g_tol;
@@ -106,7 +107,10 @@ std::string arg(int argc, char** argv, const char* key, const char* def)
  * Reported: how many differ, how many by more than one float16 step (only near zero, where float16 is finer than the
  * float32 rounding error of a log).
  */
-void reportF16(const std::string& name, const std::vector<float>& ours, const npy::Array& ref, const std::vector<float>* ours32,
+void reportF16(const std::string& name,
+               const std::vector<float>& ours,
+               const npy::Array& ref,
+               const std::vector<float>* ours32,
                const npy::Array* ref32)
 {
     if (ours.size() != ref.size()) {
@@ -139,8 +143,14 @@ void reportF16(const std::string& name, const std::vector<float>& ours, const np
     if (ours32 != nullptr) {
         g_fail += ok ? 0 : 1;
     }
-    std::printf("  %-18s %zu of %zu differ (%.4f%%), %zu by more than one float16 step; rel_l2 %.3e max_abs %.3e", name.c_str(),
-                diff, ours.size(), 100.0 * diff / std::max<size_t>(1, ours.size()), far, r, ma);
+    std::printf("  %-18s %zu of %zu differ (%.4f%%), %zu by more than one float16 step; rel_l2 %.3e max_abs %.3e",
+                name.c_str(),
+                diff,
+                ours.size(),
+                100.0 * diff / std::max<size_t>(1, ours.size()),
+                far,
+                r,
+                ma);
     if (ours32 != nullptr) {
         std::printf("; %zu with float32 values further apart than the tolerance  %s\n", bad, ok ? "ok" : "FAIL");
     } else {
@@ -152,14 +162,15 @@ void reportF16(const std::string& name, const std::vector<float>& ours, const np
 std::vector<float> joinBlocks(const std::vector<const std::vector<float>*>& b, const std::vector<int>& w, int T)
 {
     int C = 0;
-    for (int x : w) {
+    for (int x: w) {
         C += x;
     }
     std::vector<float> o(static_cast<size_t>(T) * C);
     for (int t = 0; t < T; t++) {
         int off = 0;
         for (size_t k = 0; k < b.size(); k++) {
-            std::copy_n(b[k]->data() + static_cast<size_t>(t) * w[k], w[k], o.data() + static_cast<size_t>(t) * C + off);
+            std::copy_n(
+                b[k]->data() + static_cast<size_t>(t) * w[k], w[k], o.data() + static_cast<size_t>(t) * C + off);
             off += w[k];
         }
     }
@@ -171,16 +182,17 @@ npy::Array joinRefBlocks(const std::string& dir, int T)
     npy::Array o;
     std::vector<npy::Array> b = {npy::load(dir + "/lo.npy"), npy::load(dir + "/hi.npy"), npy::load(dir + "/cq.npy")};
     int C = 0;
-    for (auto& x : b) {
+    for (auto& x: b) {
         C += static_cast<int>(x.shape[1]);
     }
     o.shape = {T, C};
     o.data.resize(static_cast<size_t>(T) * C);
     for (int t = 0; t < T; t++) {
         int off = 0;
-        for (auto& x : b) {
+        for (auto& x: b) {
             const int w = static_cast<int>(x.shape[1]);
-            std::copy_n(x.data.data() + static_cast<size_t>(t) * w, w, o.data.data() + static_cast<size_t>(t) * C + off);
+            std::copy_n(
+                x.data.data() + static_cast<size_t>(t) * w, w, o.data.data() + static_cast<size_t>(t) * C + off);
             off += w;
         }
     }
@@ -200,7 +212,7 @@ RefHits loadHits(const std::string& dir)
     h.on = on.data;
     h.off = off.data;
     h.vel = v.data;
-    for (double x : p.data) {
+    for (double x: p.data) {
         h.pitch.push_back(static_cast<int>(x));
     }
     return h;
@@ -213,7 +225,8 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
     long first_bad = -1;
     for (size_t i = 0; i < std::min(ours.size(), ref.on.size()); i++) {
         const auto& h = ours[i];
-        if (h.onset == ref.on[i] && h.offset == ref.off[i] && h.pitch == ref.pitch[i] && h.velocity == static_cast<float>(ref.vel[i])) {
+        if (h.onset == ref.on[i] && h.offset == ref.off[i] && h.pitch == ref.pitch[i]
+            && h.velocity == static_cast<float>(ref.vel[i])) {
             exact++;
         } else if (first_bad < 0) {
             first_bad = static_cast<long>(i);
@@ -225,7 +238,7 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
         idx.emplace(std::make_pair(ref.pitch[i], std::lround(ref.on[i] * 1000)), i);
     }
     size_t common = 0, vel_eq = 0;
-    for (const auto& h : ours) {
+    for (const auto& h: ours) {
         auto it = idx.find({h.pitch, std::lround(h.onset * 1000)});
         if (it != idx.end()) {
             common++;
@@ -238,13 +251,28 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
     if (required) {
         g_fail += (g_gpu ? agree >= 0.98 : ok) ? 0 : 1;
     }
-    std::printf("  %-18s ours %zu, ref %zu, identical in order %zu; (pitch, onset) in common %zu (%.2f%% of ref), same velocity %zu  %s\n",
-                name.c_str(), ours.size(), ref.on.size(), exact, common, 100.0 * common / std::max<size_t>(1, ref.on.size()), vel_eq,
-                ok ? "exact" : (required ? (g_gpu ? (agree >= 0.98 ? "ok (GPU: >= 98%)" : "FAIL (GPU: < 98%)") : "MISMATCH") : "(reported)"));
+    std::printf(
+        "  %-18s ours %zu, ref %zu, identical in order %zu; (pitch, onset) in common %zu (%.2f%% of ref), same velocity %zu  %s\n",
+        name.c_str(),
+        ours.size(),
+        ref.on.size(),
+        exact,
+        common,
+        100.0 * common / std::max<size_t>(1, ref.on.size()),
+        vel_eq,
+        ok ? "exact"
+           : (required ? (g_gpu ? (agree >= 0.98 ? "ok (GPU: >= 98%)" : "FAIL (GPU: < 98%)") : "MISMATCH")
+                       : "(reported)"));
     if (!ok && first_bad >= 0) {
         const auto& h = ours[first_bad];
-        std::printf("    first difference at %ld: ours (%.4f, %d, %.3f) ref (%.4f, %d, %.3f)\n", first_bad, h.onset, h.pitch, h.velocity,
-                    ref.on[first_bad], ref.pitch[first_bad], ref.vel[first_bad]);
+        std::printf("    first difference at %ld: ours (%.4f, %d, %.3f) ref (%.4f, %d, %.3f)\n",
+                    first_bad,
+                    h.onset,
+                    h.pitch,
+                    h.velocity,
+                    ref.on[first_bad],
+                    ref.pitch[first_bad],
+                    ref.vel[first_bad]);
     }
     return ok;
 }
@@ -256,10 +284,13 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
  * (onset, offset, key); a velocity may differ only by 0.001 and only where the reference's own unrounded value lies
  * within 1e-5 of the rounding boundary.
  */
-void compareHitsF16(const std::string& name, const std::vector<DrumHit>& ours, const std::vector<DrumDecoder::Source>& src,
-                    const RefHits& ref, const std::string& dir)
+void compareHitsF16(const std::string& name,
+                    const std::vector<DrumHit>& ours,
+                    const std::vector<DrumDecoder::Source>& src,
+                    const RefHits& ref,
+                    const std::string& dir)
 {
-    const auto kv = exists(dir + "/P_kit_vel.npy") ? npy::load(dir + "/P_kit_vel.npy") : npy::Array{};
+    const auto kv = exists(dir + "/P_kit_vel.npy") ? npy::load(dir + "/P_kit_vel.npy") : npy::Array {};
     const auto pv = npy::load(dir + "/P_vel.npy"), pt = npy::load(dir + "/P_timpani.npy");
     bool same_hits = ours.size() == ref.on.size();
     size_t vel_flip = 0, vel_bad = 0;
@@ -268,7 +299,8 @@ void compareHitsF16(const std::string& name, const std::vector<DrumHit>& ours, c
         const auto& h = ours[i];
         if (h.onset != ref.on[i] || h.offset != ref.off[i] || h.pitch != ref.pitch[i]) {
             same_hits = false;
-            std::printf("    hit %zu differs: ours (%.4f, %d) ref (%.4f, %d)\n", i, h.onset, h.pitch, ref.on[i], ref.pitch[i]);
+            std::printf(
+                "    hit %zu differs: ours (%.4f, %d) ref (%.4f, %d)\n", i, h.onset, h.pitch, ref.on[i], ref.pitch[i]);
             break;
         }
         if (h.velocity == static_cast<float>(ref.vel[i])) {
@@ -281,33 +313,60 @@ void compareHitsF16(const std::string& name, const std::vector<DrumHit>& ours, c
         if (s.map == 2) {
             r = std::min(std::max(r, 0.3), 1.0);
         }
-        const double boundary = (std::floor(r * 1000.0 - 0.5) + 0.5) / 1000.0, near = std::min(std::abs(r - boundary), std::abs(r - boundary - 0.001));
+        const double boundary = (std::floor(r * 1000.0 - 0.5) + 0.5) / 1000.0,
+                     near = std::min(std::abs(r - boundary), std::abs(r - boundary - 0.001));
         worst = std::max(worst, near);
         const bool ok = near <= 1e-5 && std::abs(h.velocity - ref.vel[i]) <= 0.0010001;
         vel_bad += ok ? 0 : 1;
-        std::printf("    hit %zu (%.4f s, key %d): velocity ours %.3f ref %.3f; unrounded ours %.7f ref %.7f, %.1e from the rounding boundary  %s\n",
-                    i, h.onset, h.pitch, h.velocity, ref.vel[i], s.raw, r, near, ok ? "(float16 features)" : "FAIL");
+        std::printf(
+            "    hit %zu (%.4f s, key %d): velocity ours %.3f ref %.3f; unrounded ours %.7f ref %.7f, %.1e from the rounding boundary  %s\n",
+            i,
+            h.onset,
+            h.pitch,
+            h.velocity,
+            ref.vel[i],
+            s.raw,
+            r,
+            near,
+            ok ? "(float16 features)" : "FAIL");
     }
     const bool ok = same_hits && vel_bad == 0;
     g_fail += ok ? 0 : 1;
-    std::printf("  %-18s ours %zu, ref %zu: %s; %zu velocities rounded across a boundary  %s\n", name.c_str(), ours.size(), ref.on.size(),
-                same_hits ? "the same hits in the same order" : "DIFFERENT HITS", vel_flip, ok ? "ok" : "FAIL");
+    std::printf("  %-18s ours %zu, ref %zu: %s; %zu velocities rounded across a boundary  %s\n",
+                name.c_str(),
+                ours.size(),
+                ref.on.size(),
+                same_hits ? "the same hits in the same order" : "DIFFERENT HITS",
+                vel_flip,
+                ok ? "ok" : "FAIL");
 }
 
 void printTiming(const DrumTiming& t, double total_ms = -1)
 {
     const double total = total_ms >= 0 ? total_ms : t.total;
-    std::printf("    time: total %.0f ms = features %.0f + embed %.0f + trunk %.0f + cq %.0f + adapter %.0f + host GRU %.0f + decode %.0f"
-                " (+ %.0f other); compute buffer %.0f MB\n",
-                total, t.features, t.embed, t.trunk, t.cq, t.adapter, t.host_gru, t.decode,
-                total - t.features - t.embed - t.trunk - t.cq - t.adapter - t.host_gru - t.decode, t.compute_bytes / 1e6);
+    std::printf(
+        "    time: total %.0f ms = features %.0f + embed %.0f + trunk %.0f + cq %.0f + adapter %.0f + host GRU %.0f + decode %.0f"
+        " (+ %.0f other); compute buffer %.0f MB\n",
+        total,
+        t.features,
+        t.embed,
+        t.trunk,
+        t.cq,
+        t.adapter,
+        t.host_gru,
+        t.decode,
+        total - t.features - t.embed - t.trunk - t.cq - t.adapter - t.host_gru - t.decode,
+        t.compute_bytes / 1e6);
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] [--skip features,nets,e2e]\n", argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] [--skip features,nets,e2e]\n",
+            argv[0]);
         return 2;
     }
     const std::string model = argv[1], dir = argv[2];
@@ -327,14 +386,23 @@ int main(int argc, char** argv)
         // the CPU standard: 1e-4 and exact hits; on a GPU (f16 weights, f16 matmul inputs) 1e-2 and >= 98% of the hits
         g_gpu = !be.isCpu();
         g_tol = std::stod(arg(argc, argv, "--tol", g_gpu ? "1e-2" : "1e-4"));
-        std::printf("backend: %s (tolerance %.0e%s)\n", be.name().c_str(), g_tol, g_gpu ? ", hits: >= 98% in common" : ", hits: exact");
+        std::printf("backend: %s (tolerance %.0e%s)\n",
+                    be.name().c_str(),
+                    g_tol,
+                    g_gpu ? ", hits: >= 98% in common" : ", hits: exact");
         ModelFile mf(model, be.get());
         std::printf("weights: %.1f MB\n", mf.bytes() / 1e6);
         DrumTranscriber dt(mf, be);
         if (arg(argc, argv, "--cq-chunk", "")[0] != '\0') {
-            dt.nets().setCqChunk(std::stoi(arg(argc, argv, "--cq-chunk", "0"))); // force / disable the windowed cq branch
+            dt.nets().setCqChunk(
+                std::stoi(arg(argc, argv, "--cq-chunk", "0"))); // force / disable the windowed cq branch
         }
-        std::printf("cq branch: %s\n", dt.nets().cqChunk() > 0 ? format("windows of %d frames above %d frames", dt.nets().cqChunk(), dt.nets().cqChunk() * 3 / 2).c_str() : "one graph");
+        std::printf(
+            "cq branch: %s\n",
+            dt.nets().cqChunk() > 0
+                ? format("windows of %d frames above %d frames", dt.nets().cqChunk(), dt.nets().cqChunk() * 3 / 2)
+                      .c_str()
+                : "one graph");
         const auto x44 = npy::load(dir + "/x44.npy").f32();
         const auto x16ref = npy::load(dir + "/x16.npy").f32();
         const auto feats_ref = npy::load(dir + "/feats.npy");
@@ -352,7 +420,12 @@ int main(int argc, char** argv)
             const double gref = npy::load(dir + "/gain.npy").data[0];
             const double gd = std::abs(dbg.gain - gref) / gref;
             g_fail += gd <= 1e-15 ? 0 : 1;
-            std::printf("  %-18s ours %.17g ref %.17g (rel %.2e)  %s\n", "gain", dbg.gain, gref, gd, gd <= 1e-15 ? "ok" : "FAIL");
+            std::printf("  %-18s ours %.17g ref %.17g (rel %.2e)  %s\n",
+                        "gain",
+                        dbg.gain,
+                        gref,
+                        gd,
+                        gd <= 1e-15 ? "ok" : "FAIL");
             if (T != Tref) {
                 std::printf("  T: ours %d ref %d  FAIL\n", T, Tref);
                 g_fail++;
@@ -364,8 +437,11 @@ int main(int argc, char** argv)
                 report(names[b], *blocks[b], ref, -1, std::min(blocks[b]->size(), ref.size()));
             }
             if (T == Tref) {
-                const auto o32 = joinBlocks({&dbg.lo, &dbg.hi, &dbg.cq}, {static_cast<int>(dbg.lo.size() / T), static_cast<int>(dbg.hi.size() / T),
-                                                                           static_cast<int>(dbg.cq.size() / T)}, T);
+                const auto o32 = joinBlocks({&dbg.lo, &dbg.hi, &dbg.cq},
+                                            {static_cast<int>(dbg.lo.size() / T),
+                                             static_cast<int>(dbg.hi.size() / T),
+                                             static_cast<int>(dbg.cq.size() / T)},
+                                            T);
                 const auto r32 = joinRefBlocks(dir, T);
                 reportF16("feats (f16)", f, feats_ref, &o32, &r32);
             }
@@ -377,8 +453,13 @@ int main(int argc, char** argv)
             const auto f2 = dt.features().compute(x44.data(), x44.size(), T2, nullptr, &dbg2, be.threads());
             if (dbg2.x16.size() == x16ref.size()) {
                 double ma, rm;
-                const double r = relL2(dbg2.x16.data(), npy::load(dir + "/x16.npy").data.data(), x16ref.size(), &ma, &rm);
-                std::printf("  %-18s rel_l2 %.3e  max_abs %.3e  (ref max %.3e)  (reported: a soxr stand-in)\n", "x16", r, ma, rm);
+                const double r =
+                    relL2(dbg2.x16.data(), npy::load(dir + "/x16.npy").data.data(), x16ref.size(), &ma, &rm);
+                std::printf("  %-18s rel_l2 %.3e  max_abs %.3e  (ref max %.3e)  (reported: a soxr stand-in)\n",
+                            "x16",
+                            r,
+                            ma,
+                            rm);
             } else {
                 std::printf("  x16 length: ours %zu ref %zu  FAIL\n", dbg2.x16.size(), x16ref.size());
                 g_fail++;
@@ -393,8 +474,12 @@ int main(int argc, char** argv)
             if (T2 == Tref) {
                 reportF16("feats (f16)", f2, feats_ref, nullptr, nullptr);
             }
-            std::printf("    (resample %.0f ms, STFT 512 %.0f ms, STFT 1411 %.0f ms, STFT 6144 %.0f ms; %d threads)\n", dbg2.resample_ms,
-                        dbg2.lo_ms, dbg2.hi_ms, dbg2.cq_ms, be.threads());
+            std::printf("    (resample %.0f ms, STFT 512 %.0f ms, STFT 1411 %.0f ms, STFT 6144 %.0f ms; %d threads)\n",
+                        dbg2.resample_ms,
+                        dbg2.lo_ms,
+                        dbg2.hi_ms,
+                        dbg2.cq_ms,
+                        be.threads());
         }
 
         // ---- 2. networks on the reference features
@@ -409,13 +494,29 @@ int main(int argc, char** argv)
             P = dt.nets().run(fr.data(), Tref, true, &taps, &tm);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::vector<std::string> order;
-            for (const char* m : {"kit", "ex0", "ex1", "ex2"}) {
-                for (const char* s : {"stem", "embed", "tb", "gru", "h", "z", "v", "cqin", "cq1", "cq", "a", "r1", "rnn", "att", "r",
-                                      "router", "drum", "timpani"}) {
+            for (const char* m: {"kit", "ex0", "ex1", "ex2"}) {
+                for (const char* s: {"stem",
+                                     "embed",
+                                     "tb",
+                                     "gru",
+                                     "h",
+                                     "z",
+                                     "v",
+                                     "cqin",
+                                     "cq1",
+                                     "cq",
+                                     "a",
+                                     "r1",
+                                     "rnn",
+                                     "att",
+                                     "r",
+                                     "router",
+                                     "drum",
+                                     "timpani"}) {
                     order.push_back(std::string(m) + "_" + s);
                 }
             }
-            for (const auto& name : order) {
+            for (const auto& name: order) {
                 auto it = taps.t.find(name);
                 if (it == taps.t.end()) {
                     continue;
@@ -431,20 +532,32 @@ int main(int argc, char** argv)
                     const double e = std::abs(it->second[0] - ref.data[0]) / std::max(1.0, std::abs(ref.data[0]));
                     const bool ok = e <= g_tol;
                     g_fail += ok ? 0 : 1;
-                    std::printf("  %-18s ours %.7f ref %.7f  |err| / max(|ref|, 1) %.3e  %s\n", name.c_str(), it->second[0], ref.data[0], e,
+                    std::printf("  %-18s ours %.7f ref %.7f  |err| / max(|ref|, 1) %.3e  %s\n",
+                                name.c_str(),
+                                it->second[0],
+                                ref.data[0],
+                                e,
                                 ok ? "ok" : "FAIL");
                     continue;
                 }
                 report(name, it->second, ref);
             }
-            for (auto& [k, v] : std::vector<std::pair<std::string, const std::vector<float>*>>{
-                     {"kit", &P.kit}, {"kit_vel", &P.kit_vel}, {"drum", &P.drum}, {"timpani", &P.timpani}, {"vel", &P.vel}}) {
+            for (auto& [k, v]: std::vector<std::pair<std::string, const std::vector<float>*>> {{"kit", &P.kit},
+                                                                                               {"kit_vel", &P.kit_vel},
+                                                                                               {"drum", &P.drum},
+                                                                                               {"timpani", &P.timpani},
+                                                                                               {"vel", &P.vel}}) {
                 report("P_" + k, *v, npy::load(dir + "/P_" + k + ".npy"));
             }
             const double rref = npy::load(dir + "/P_router.npy").data[0];
             const double rd = std::abs(P.router - rref);
             g_fail += rd <= g_tol ? 0 : 1;
-            std::printf("  %-18s ours %.9f ref %.9f (abs %.2e)  %s\n", "P_router", P.router, rref, rd, rd <= g_tol ? "ok" : "FAIL");
+            std::printf("  %-18s ours %.9f ref %.9f (abs %.2e)  %s\n",
+                        "P_router",
+                        P.router,
+                        rref,
+                        rd,
+                        rd <= g_tol ? "ok" : "FAIL");
             std::printf("    (on the reference features, every model)\n");
             printTiming(tm, ms);
         }
@@ -479,7 +592,11 @@ int main(int argc, char** argv)
                 const auto h0 = dt.transcribe(x44.data(), std::min<size_t>(x44.size(), 4409), &i0);
                 const bool ok = h0.empty() && std::isnan(i0.router) && i0.model.empty();
                 g_fail += ok ? 0 : 1;
-                std::printf("  %-18s %zu hits, router %f, model '%s'  %s\n", "transcribe(<0.1 s)", h0.size(), i0.router, i0.model.c_str(),
+                std::printf("  %-18s %zu hits, router %f, model '%s'  %s\n",
+                            "transcribe(<0.1 s)",
+                            h0.size(),
+                            i0.router,
+                            i0.model.c_str(),
                             ok ? "ok" : "FAIL");
             }
             {
@@ -488,9 +605,11 @@ int main(int argc, char** argv)
                 DrumInfo i3;
                 const auto t0 = std::chrono::steady_clock::now();
                 const auto h3 = dt.transcribe(x44.data(), x44.size(), a16.data(), a16.size(), &i3);
-                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                const double ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 compareHits("transcribe(+16k)", h3, ref, false);
-                std::printf("    router %.6f -> %s  (%.0f ms; the 16 kHz signal given)\n", i3.router, i3.model.c_str(), ms);
+                std::printf(
+                    "    router %.6f -> %s  (%.0f ms; the 16 kHz signal given)\n", i3.router, i3.model.c_str(), ms);
             }
             DrumTiming tm2;
             DrumInfo info2;

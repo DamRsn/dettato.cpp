@@ -108,17 +108,17 @@ inline Array load(const std::string& path)
         }
     };
     if (t == "f4") {
-        read(float{});
+        read(float {});
     } else if (t == "f8") {
-        read(double{});
+        read(double {});
     } else if (t == "i8") {
-        read(int64_t{});
+        read(int64_t {});
     } else if (t == "i4") {
-        read(int32_t{});
+        read(int32_t {});
     } else if (t == "i1") {
-        read(int8_t{});
+        read(int8_t {});
     } else if (t == "u1" || t == "b1") {
-        read(uint8_t{});
+        read(uint8_t {});
     } else if (t == "f2") {
         std::vector<uint16_t> buf(static_cast<size_t>(n));
         f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(n * 2));

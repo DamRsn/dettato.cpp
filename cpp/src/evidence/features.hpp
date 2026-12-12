@@ -10,11 +10,11 @@ namespace dtt::ev
 
 class HiddenStore;
 
-constexpr int C_H = 368;                // the transcriber's hidden channels
-constexpr int N_MAP = 33;               // map numbers incl. the two log-spreads
-constexpr int N_EV = N_MAP + 2 * C_H;   // 769
-constexpr float Q = 32.0f;              // int8 steps of 1/32
-constexpr double HOP = 0.01 * 2;        // the transcriber's frame hop, as model.hop_out computes it
+constexpr int C_H = 368; // the transcriber's hidden channels
+constexpr int N_MAP = 33; // map numbers incl. the two log-spreads
+constexpr int N_EV = N_MAP + 2 * C_H; // 769
+constexpr float Q = 32.0f; // int8 steps of 1/32
+constexpr double HOP = 0.01 * 2; // the transcriber's frame hop, as model.hop_out computes it
 constexpr int N_KEYS = 88;
 constexpr int PITCH_LO = 21;
 
@@ -42,19 +42,20 @@ float roundF16(float x);
 /** The gathered hidden vectors of every note (gather_hidden): at = H[A, L], mean = (cs[B] - cs[A]) / (B - A). */
 struct Gathered {
     std::vector<float> at, mean; // (N, C_H)
-    int misses = 0;              // notes whose A / B the store did not keep (must be 0)
+    int misses = 0; // notes whose A / B the store did not keep (must be 0)
 };
 Gathered gatherHidden(const HiddenStore& hs, const std::vector<NoteSpan>& sp);
 
 /** transcribe_with_evidence's assembly: (N, 769) from the map numbers and the two hidden vectors. q (optional) gets the
  *  (N, 736) int8 steps. */
-std::vector<float> assembleEvidence(const std::vector<float>& mapf, const Gathered& g, std::vector<int8_t>* q = nullptr);
+std::vector<float>
+    assembleEvidence(const std::vector<float>& mapf, const Gathered& g, std::vector<int8_t>* q = nullptr);
 
 /** A note as the repairer sees it (repair.py NOTE_DT, inst always 0). */
 struct InNote {
     int pitch;
-    int vel;   // 1..127
-    float on;  // s, float32 of the onset rounded to 1e-4
+    int vel; // 1..127
+    float on; // s, float32 of the onset rounded to 1e-4
     float off; // s, float32 of max(offset rounded to 1e-4, on + 1e-3)
 };
 

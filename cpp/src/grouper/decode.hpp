@@ -15,18 +15,18 @@ namespace dtt
 /** One window's predictions as Grouper.predict keeps them in `wins` (values already rounded through float16). */
 struct GroupWindow {
     double t0 = 0;
-    std::vector<int> sel;      // note indices of the window
-    std::vector<float> emb;    // (m, E) row-major
-    std::vector<float> probs;  // (m, K) row-major
+    std::vector<int> sel; // note indices of the window
+    std::vector<float> emb; // (m, E) row-major
+    std::vector<float> probs; // (m, K) row-major
 };
 
 /** Grouper.predict's output. */
 struct GroupPredictions {
     int n = 0, K = 0, E = 0, D = 0;
-    double W = 0;              // window length, s
-    std::vector<float> probs;  // (n, K) float32
-    std::vector<float> emb;    // (n, E) float32 unit vectors
-    std::vector<float> h;      // (n, D), values rounded through float16 (Python keeps them as float16)
+    double W = 0; // window length, s
+    std::vector<float> probs; // (n, K) float32
+    std::vector<float> emb; // (n, E) float32 unit vectors
+    std::vector<float> h; // (n, D), values rounded through float16 (Python keeps them as float16)
     std::vector<GroupWindow> wins;
 };
 
@@ -47,27 +47,32 @@ struct TrackHeadLayer {
 /** The decode's intermediate labels, for the parity tests (the Python variables of the same names). */
 struct GroupDecodeTrace {
     std::vector<int64_t> tracklets; // (n,) group_chain
-    std::vector<int64_t> agglo;     // (n,) group_tracklet
-    std::vector<int64_t> idx;       // notes with a track
-    std::vector<int64_t> refined;   // (len idx,) inv after the refine passes
-    std::vector<int64_t> folded;    // inv after folding the small tracks
-    std::vector<int64_t> absorbed;  // inv after absorb_small
+    std::vector<int64_t> agglo; // (n,) group_tracklet
+    std::vector<int64_t> idx; // notes with a track
+    std::vector<int64_t> refined; // (len idx,) inv after the refine passes
+    std::vector<int64_t> folded; // inv after folding the small tracks
+    std::vector<int64_t> absorbed; // inv after absorb_small
 };
 
 /**
  * decode(P, (on, off, pitch), th, **params) -> [(instrument index, sorted note ids)] in the order Python's dict yields them.
  * credit: (K, K) row-major CREDIT matrix (predicted, true).
  */
-std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions& P, const std::vector<double>& on,
-                                                          const std::vector<double>& off, const std::vector<double>& pitch,
-                                                          const std::vector<TrackHeadLayer>& th, const GroupDecodeParams& prm,
-                                                          const std::vector<double>& credit, GroupDecodeTrace* trace = nullptr);
+std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions& P,
+                                                          const std::vector<double>& on,
+                                                          const std::vector<double>& off,
+                                                          const std::vector<double>& pitch,
+                                                          const std::vector<TrackHeadLayer>& th,
+                                                          const GroupDecodeParams& prm,
+                                                          const std::vector<double>& credit,
+                                                          GroupDecodeTrace* trace = nullptr);
 
 /** scipy fcluster(linkage(y, "average"), t, "distance") - 1. y: condensed distances of m points (m (m - 1) / 2). */
 std::vector<int> fclusterAverage(const std::vector<double>& y, int m, double t);
 
 /** scipy linear_sum_assignment(cost) (minimise), cost (nr, nc) row-major -> (row_ind, col_ind). */
-void linearSumAssignment(const std::vector<double>& cost, int nr, int nc, std::vector<int>& rows, std::vector<int>& cols);
+void linearSumAssignment(
+    const std::vector<double>& cost, int nr, int nc, std::vector<int>& rows, std::vector<int>& cols);
 
 /**
  * The condensed distances decode._cluster hands to scipy for one window (float32 arithmetic as numpy does it, returned as

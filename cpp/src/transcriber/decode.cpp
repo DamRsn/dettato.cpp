@@ -38,8 +38,8 @@ namespace
     }
 } // namespace
 
-std::vector<DecodedNote> decodeVoice(const float* on, const float* fr, const float* off, int T, int L, double hop,
-                                     const DecodeParams& p, int pitch_lo)
+std::vector<DecodedNote> decodeVoice(
+    const float* on, const float* fr, const float* off, int T, int L, double hop, const DecodeParams& p, int pitch_lo)
 {
     const auto pk_on = peaks(on, T, L, p.on_th);
     const auto pk_off = peaks(off, T, L, p.off_th);
@@ -77,7 +77,7 @@ std::vector<DecodedNote> decodeVoice(const float* on, const float* fr, const flo
             std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
                 return on[static_cast<size_t>(ons[a]) * L + l] > on[static_cast<size_t>(ons[b]) * L + l];
             });
-            for (int oi : order) {
+            for (int oi: order) {
                 if (!keep[oi]) {
                     continue;
                 }

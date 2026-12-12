@@ -54,7 +54,6 @@ namespace
         return ggml_permute(ctx, y, 1, 2, 0, 3);
     }
 
-
     ggml_tensor* linear(ggml_context* ctx, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x)
     {
         ggml_tensor* y = ggml_mul_mat(ctx, w, x);
@@ -79,17 +78,17 @@ ggml_tensor* LaneNet::block(ggml_context* ctx, ggml_tensor* x, const Block& w, i
     // y + PitchMix(y): each channel's P x P banded matrix (from its taps, centre 1 for the residual), one batched matmul
     ggml_tensor* pm = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, mPmixS, w.pmix), P, P, C); // [Pj, Pi, C]
     if (!mPmixBroadcast && B > 1) {
-        pm = ggml_repeat_4d(ctx, pm, P, P, C, B);                                       // [Pj, Pi, C, B]
+        pm = ggml_repeat_4d(ctx, pm, P, P, C, B); // [Pj, Pi, C, B]
     }
-    y = ggml_mul_mat(ctx, pm, y);                                                       // [Pi, T, C, B]
+    y = ggml_mul_mat(ctx, pm, y); // [Pi, T, C, B]
     ggml_set_name(y, "pmix");
     accF32(y);
-    y = ggml_cont(ctx, fromCwhn(ctx, y));                                               // [C, P, T, B]
+    y = ggml_cont(ctx, fromCwhn(ctx, y)); // [C, P, T, B]
     // pw1 (BN and the depthwise bias folded: per-lane bias) -> GELU -> pw2 (layer scale folded), residual
     const int64_t n = T * B;
     ggml_tensor* h = ggml_mul_mat(ctx, w.pw1_w, ggml_reshape_2d(ctx, y, C, P * n)); // one 2D matmul
     accF32(h);
-    h = ggml_add(ctx, ggml_reshape_3d(ctx, h, h->ne[0], P, n), w.pw1_b);             // per-lane bias
+    h = ggml_add(ctx, ggml_reshape_3d(ctx, h, h->ne[0], P, n), w.pw1_b); // per-lane bias
     h = ggml_gelu_erf(ctx, ggml_reshape_2d(ctx, h, h->ne[0], P * n));
     h = linear(ctx, w.pw2_w, w.pw2_b, h);
     return ggml_add(ctx, x, ggml_reshape_4d(ctx, h, C, P, T, B));
@@ -98,8 +97,9 @@ ggml_tensor* LaneNet::block(ggml_context* ctx, ggml_tensor* x, const Block& w, i
 ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w, bool time_axis)
 {
     const int64_t C = x->ne[0], P = x->ne[1], T = x->ne[2], B = x->ne[3];
-    const int64_t D = C / mNH;                       // the true head dim (46)
-    const int64_t Dp = w.qkv_w->ne[1] / (3 * mNH);   // stored, zero-padded head dim (48: flash attention needs a multiple of 8)
+    const int64_t D = C / mNH; // the true head dim (46)
+    const int64_t Dp =
+        w.qkv_w->ne[1] / (3 * mNH); // stored, zero-padded head dim (48: flash attention needs a multiple of 8)
     const int64_t HD = mNH * Dp;
     // sequences: pitch -> the lanes of each frame; time -> the frames of each lane
     ggml_tensor* s = time_axis ? ggml_cont(ctx, ggml_permute(ctx, x, 0, 2, 1, 3)) : x; // [C, L, ...]
@@ -108,7 +108,8 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
     s = ggml_reshape_3d(ctx, s, C, L, N);
     ggml_tensor* h = ggml_norm(ctx, s, LN_EPS); // the LayerNorm's affine is folded into qkv
     // projections as 2D matmuls (a 3D operand makes ggml run a slower batched matmul)
-    ggml_tensor* qkv = ggml_reshape_3d(ctx, linear(ctx, w.qkv_w, w.qkv_b, ggml_reshape_2d(ctx, h, C, L * N)), 3 * HD, L, N);
+    ggml_tensor* qkv =
+        ggml_reshape_3d(ctx, linear(ctx, w.qkv_w, w.qkv_b, ggml_reshape_2d(ctx, h, C, L * N)), 3 * HD, L, N);
     const size_t es = ggml_element_size(qkv);
     ggml_tensor* v = ggml_view_4d(ctx, qkv, Dp, mNH, L, N, Dp * es, qkv->nb[1], qkv->nb[2], 2 * HD * es);
     ggml_tensor *q, *k;
@@ -117,7 +118,19 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
         // dims stay zero. Rope runs on a 3D view [Dp, H, L*N] (positions repeat per sequence): every backend has it.
         auto rope = [&](size_t off) {
             ggml_tensor* t = ggml_view_3d(ctx, qkv, Dp, mNH, L * N, Dp * es, qkv->nb[1], off);
-            t = ggml_rope_ext(ctx, t, mPos, nullptr, static_cast<int>(D), GGML_ROPE_TYPE_NEOX, 0, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+            t = ggml_rope_ext(ctx,
+                              t,
+                              mPos,
+                              nullptr,
+                              static_cast<int>(D),
+                              GGML_ROPE_TYPE_NEOX,
+                              0,
+                              10000.0f,
+                              1.0f,
+                              0.0f,
+                              1.0f,
+                              0.0f,
+                              0.0f);
             return ggml_reshape_4d(ctx, t, Dp, mNH, L, N);
         };
         q = rope(0);
@@ -133,7 +146,8 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
     ggml_tensor* o;
     if (mFlashAttn) {
         // fused softmax(q k^T * scale + mask) v; the result comes back permuted, [Dp, H, Lq, N]
-        ggml_tensor* m16 = mask != nullptr ? ggml_cast(ctx, mask, GGML_TYPE_F16) : nullptr; // flash attention reads an f16 mask
+        ggml_tensor* m16 =
+            mask != nullptr ? ggml_cast(ctx, mask, GGML_TYPE_F16) : nullptr; // flash attention reads an f16 mask
         o = ggml_flash_attn_ext(ctx, q, k, ggml_permute(ctx, v, 0, 2, 1, 3), m16, scale, 0.0f, 0.0f);
         accF32(o);
     } else {
@@ -141,11 +155,12 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
         accF32(kq);
         kq = ggml_soft_max_ext(ctx, kq, mask, scale, 0.0f);
         ggml_tensor* vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3)); // [L, Dp, H, N]
-        o = ggml_mul_mat(ctx, vt, kq);                                      // [Dp, Lq, H, N]
+        o = ggml_mul_mat(ctx, vt, kq); // [Dp, Lq, H, N]
         accF32(o);
-        o = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));               // [Dp, H, L, N]
+        o = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3)); // [Dp, H, L, N]
     }
-    o = linear(ctx, w.out_w, w.out_b, ggml_reshape_2d(ctx, o, HD, L * N)); // zero columns for the pad dims; layer scale folded
+    o = linear(
+        ctx, w.out_w, w.out_b, ggml_reshape_2d(ctx, o, HD, L * N)); // zero columns for the pad dims; layer scale folded
     if (time_axis) {
         o = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_4d(ctx, o, C, T, P, B), 0, 2, 1, 3));
     }
@@ -175,28 +190,35 @@ ggml_tensor* LaneNet::gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, co
         ggml_tensor* gt = ggml_view_3d(ctx, gi, 3 * H, N, 2, gi->nb[1], gi->nb[3], t * gi->nb[2]);
         ggml_tensor* gh = ggml_mul_mat(ctx, w.hh_w, h); // [3H, N, 2]
         accF32(gh);
-        ggml_tensor* rz = ggml_sigmoid(ctx, ggml_add(ctx, ggml_view_3d(ctx, gt, 2 * H, N, 2, gt->nb[1], gt->nb[2], 0),
-                                                         ggml_view_3d(ctx, gh, 2 * H, N, 2, gh->nb[1], gh->nb[2], 0)));
+        ggml_tensor* rz = ggml_sigmoid(ctx,
+                                       ggml_add(ctx,
+                                                ggml_view_3d(ctx, gt, 2 * H, N, 2, gt->nb[1], gt->nb[2], 0),
+                                                ggml_view_3d(ctx, gh, 2 * H, N, 2, gh->nb[1], gh->nb[2], 0)));
         ggml_tensor* r = ggml_view_3d(ctx, rz, H, N, 2, rz->nb[1], rz->nb[2], 0);
         ggml_tensor* z = ggml_view_3d(ctx, rz, H, N, 2, rz->nb[1], rz->nb[2], H * es);
         ggml_tensor* ghn = ggml_add(ctx, ggml_view_3d(ctx, gh, H, N, 2, gh->nb[1], gh->nb[2], 2 * H * es), bn);
-        ggml_tensor* n = ggml_tanh(ctx, ggml_add(ctx, ggml_view_3d(ctx, gt, H, N, 2, gt->nb[1], gt->nb[2], 2 * H * es),
-                                                 ggml_mul(ctx, r, ghn)));
+        ggml_tensor* n = ggml_tanh(
+            ctx,
+            ggml_add(ctx, ggml_view_3d(ctx, gt, H, N, 2, gt->nb[1], gt->nb[2], 2 * H * es), ggml_mul(ctx, r, ghn)));
         h = ggml_add(ctx, n, ggml_mul(ctx, z, ggml_sub(ctx, h, n))); // (1 - z) n + z h
-        Y = ggml_set_rows(ctx, Y, ggml_reshape_3d(ctx, h, H, 1, N * 2), ggml_view_1d(ctx, mRows, 1, t * sizeof(int64_t)));
+        Y = ggml_set_rows(
+            ctx, Y, ggml_reshape_3d(ctx, h, H, 1, N * 2), ggml_view_1d(ctx, mRows, 1, t * sizeof(int64_t)));
     }
     ggml_build_forward_expand(gf, Y);
     ggml_tensor* yf = ggml_view_3d(ctx, Y, H, T, N, Y->nb[1], Y->nb[2], 0);
     ggml_tensor* yr = ggml_view_3d(ctx, Y, H, T, N, Y->nb[1], Y->nb[2], N * Y->nb[2]);
     yr = ggml_get_rows(ctx, yr, mRevTN); // back to forward time
-    ggml_tensor* o = ggml_add(ctx, linear(ctx, w.out_wf, nullptr, ggml_reshape_2d(ctx, yf, H, T * N)),
+    ggml_tensor* o = ggml_add(ctx,
+                              linear(ctx, w.out_wf, nullptr, ggml_reshape_2d(ctx, yf, H, T * N)),
                               linear(ctx, w.out_wr, w.out_b, ggml_reshape_2d(ctx, yr, H, T * N))); // [C, T*N]
-    o = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_4d(ctx, o, C, T, P, B), 0, 2, 1, 3));          // [C, P, T, B]
+    o = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_4d(ctx, o, C, T, P, B), 0, 2, 1, 3)); // [C, P, T, B]
     return ggml_add(ctx, x, o);
 }
 
 LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps)
-    : mBe(be), mBatch(batch), mT10(frames10)
+    : mBe(be)
+    , mBatch(batch)
+    , mT10(frames10)
 {
     const std::string p = "tr";
     mC = static_cast<int>(mf.u32(p + ".c"));
@@ -207,7 +229,7 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
     mGruH = static_cast<int>(mf.u32(p + ".gru_hidden"));
     mKt = static_cast<int>(mf.u32(p + ".kt"));
     mHeads = static_cast<int>(mf.tensor(p + ".head.b")->ne[0]);
-        mPmixS = mf.tensor(p + ".pmix_S");
+    mPmixS = mf.tensor(p + ".pmix_S");
     mPmixBroadcast = be.matmulBroadcastsDim3();
     mFlashAttn = !be.isCpu(); // on the CPU the explicit path is exact (flash attention reads an f16 mask) and as fast
     if (const char* e = std::getenv("DETTATO_FLASH_ATTN")) {
@@ -224,22 +246,35 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
     DTT_CHECK(mT20 == 2 * mT40, "frames10 %d gives an odd frame count", mT10);
 
     auto blockW = [&](const std::string& q) {
-        return Block{mf.tensor(q + ".dw_w"), mf.tensor(q + ".pmix"), mf.tensor(q + ".pw1.w"), mf.tensor(q + ".pw1.b"),
-                     mf.tensor(q + ".pw2.w"), mf.tensor(q + ".pw2.b")};
+        return Block {mf.tensor(q + ".dw_w"),
+                      mf.tensor(q + ".pmix"),
+                      mf.tensor(q + ".pw1.w"),
+                      mf.tensor(q + ".pw1.b"),
+                      mf.tensor(q + ".pw2.w"),
+                      mf.tensor(q + ".pw2.b")};
     };
     auto attnW = [&](const std::string& q) {
-        return Attn{mf.tensor(q + ".qkv.w"), mf.tensor(q + ".qkv.b"), mf.tensor(q + ".out.w"), mf.tensor(q + ".out.b"),
-                    mf.findTensor(q + ".mask")};
+        return Attn {mf.tensor(q + ".qkv.w"),
+                     mf.tensor(q + ".qkv.b"),
+                     mf.tensor(q + ".out.w"),
+                     mf.tensor(q + ".out.b"),
+                     mf.findTensor(q + ".mask")};
     };
     auto gruW = [&](const std::string& q) {
-        return Gru{mf.tensor(q + ".ih.w"), mf.tensor(q + ".ih.b"), mf.tensor(q + ".hh.w"), mf.tensor(q + ".hh.bn"),
-                   mf.tensor(q + ".out.wf"), mf.tensor(q + ".out.wr"), mf.tensor(q + ".out.b")};
+        return Gru {mf.tensor(q + ".ih.w"),
+                    mf.tensor(q + ".ih.b"),
+                    mf.tensor(q + ".hh.w"),
+                    mf.tensor(q + ".hh.bn"),
+                    mf.tensor(q + ".out.wf"),
+                    mf.tensor(q + ".out.wr"),
+                    mf.tensor(q + ".out.b")};
     };
 
     // The graph is built by this lambda so it can be rebuilt with the explicit attention path when the backend has no
     // flash attention for these shapes.
     auto build = [&] {
-        ggml_init_params ip = {ggml_tensor_overhead() * MAX_NODES * 4 + ggml_graph_overhead_custom(MAX_NODES, false), nullptr, true};
+        ggml_init_params ip = {
+            ggml_tensor_overhead() * MAX_NODES * 4 + ggml_graph_overhead_custom(MAX_NODES, false), nullptr, true};
         mCtx = ggml_init(ip);
         DTT_CHECK(mCtx != nullptr, "ggml_init failed");
         ggml_context* ctx = mCtx;
@@ -255,12 +290,13 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         mRevTN = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, mT40, N);
         mRows = ggml_new_tensor_1d(ctx, GGML_TYPE_I64, mT40);
         mH0 = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, mGruH, N, 2);
-        for (ggml_tensor* t : {mPos, mRevT, mRevTN, mRows, mH0}) {
+        for (ggml_tensor* t: {mPos, mRevT, mRevTN, mRows, mH0}) {
             ggml_set_input(t);
         }
 
         // stem, channels-first [F, T10, ch, B]: input BatchNorm, 3x3 conv, 3x3 conv, stride-(2, 3) conv (BN folded)
-        ggml_tensor* x = ggml_add(ctx, ggml_mul(ctx, mIn, chanFirst(ctx, mf.tensor(p + ".stem.in_scale"))),
+        ggml_tensor* x = ggml_add(ctx,
+                                  ggml_mul(ctx, mIn, chanFirst(ctx, mf.tensor(p + ".stem.in_scale"))),
                                   chanFirst(ctx, mf.tensor(p + ".stem.in_shift")));
         x = ggml_conv_2d_direct(ctx, mf.tensor(p + ".stem.c1.w"), x, 1, 1, 1, 1, 1, 1);
         x = ggml_gelu_erf(ctx, ggml_add(ctx, x, chanFirst(ctx, mf.tensor(p + ".stem.c1.b"))));
@@ -281,7 +317,8 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         }
 
         // to 40 ms: depthwise (3, 1) conv, stride 2 in time
-        ggml_tensor* h = ggml_conv_2d_dw_direct(ctx, dwKernel(ctx, mf.tensor(p + ".down.w")), asCwhn(ctx, skip), 1, 2, 0, 1, 1, 1);
+        ggml_tensor* h =
+            ggml_conv_2d_dw_direct(ctx, dwKernel(ctx, mf.tensor(p + ".down.w")), asCwhn(ctx, skip), 1, 2, 0, 1, 1, 1);
         h = ggml_add(ctx, fromCwhn(ctx, h), mf.tensor(p + ".down.b")); // [C, L, T40, B]
         if (taps.debug) {
             mark(h, "down");
@@ -323,7 +360,12 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         }
 
         // back to 20 ms: each frame twice, + the stem, BatchNorm
-        h = ggml_repeat_4d(ctx, ggml_reshape_4d(ctx, h, static_cast<int64_t>(C) * L, 1, mT40, B), static_cast<int64_t>(C) * L, 2, mT40, B);
+        h = ggml_repeat_4d(ctx,
+                           ggml_reshape_4d(ctx, h, static_cast<int64_t>(C) * L, 1, mT40, B),
+                           static_cast<int64_t>(C) * L,
+                           2,
+                           mT40,
+                           B);
         h = ggml_add(ctx, ggml_reshape_4d(ctx, h, C, L, mT20, B), skip);
         h = ggml_add(ctx, ggml_mul(ctx, h, mf.tensor(p + ".up.scale")), mf.tensor(p + ".up.shift"));
         if (taps.debug) {
@@ -340,7 +382,10 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
             ggml_set_name(mHidden, "hidden");
             ggml_set_output(mHidden);
         }
-        mLogits = linear(ctx, mf.tensor(p + ".head.w"), mf.tensor(p + ".head.b"), ggml_reshape_2d(ctx, h, C, static_cast<int64_t>(L) * mT20 * B));
+        mLogits = linear(ctx,
+                         mf.tensor(p + ".head.w"),
+                         mf.tensor(p + ".head.b"),
+                         ggml_reshape_2d(ctx, h, C, static_cast<int64_t>(L) * mT20 * B));
         mLogits = ggml_reshape_4d(ctx, mLogits, mHeads, L, mT20, B);
         ggml_set_name(mLogits, "logits");
         ggml_set_output(mLogits);
@@ -352,10 +397,9 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
         if (mStem != nullptr) {
             ggml_build_forward_expand(mGraph, mStem);
         }
-        for (auto& [n, t] : mDebug) {
+        for (auto& [n, t]: mDebug) {
             ggml_build_forward_expand(mGraph, t);
         }
-
     };
     build();
     // a backend without flash attention for these shapes gets the explicit softmax
@@ -425,7 +469,7 @@ namespace
      */
     void read(ggml_tensor* t, void* out)
     {
-        constexpr size_t PIECE = size_t{16} << 20;
+        constexpr size_t PIECE = size_t {16} << 20;
         const size_t n = ggml_nbytes(t);
         for (size_t o = 0; o < n; o += PIECE) {
             ggml_backend_tensor_get(t, static_cast<char*>(out) + o, o, std::min(PIECE, n - o));
@@ -478,7 +522,7 @@ void LaneNet::stemF16(std::vector<ggml_fp16_t>& out) const
 std::vector<std::string> LaneNet::debugNames() const
 {
     std::vector<std::string> n;
-    for (auto& [name, t] : mDebug) {
+    for (auto& [name, t]: mDebug) {
         n.push_back(name);
     }
     return n;
@@ -486,7 +530,7 @@ std::vector<std::string> LaneNet::debugNames() const
 
 void LaneNet::debug(const std::string& name, std::vector<float>& out, std::vector<int64_t>& ne) const
 {
-    for (auto& [n, t] : mDebug) {
+    for (auto& [n, t]: mDebug) {
         if (n == name) {
             ggml_tensor* c = t;
             out.resize(static_cast<size_t>(ggml_nelements(c)));
@@ -496,7 +540,8 @@ void LaneNet::debug(const std::string& name, std::vector<float>& out, std::vecto
             } else {
                 // a permuted view: read the whole underlying storage it spans and gather with its strides
                 std::vector<float> raw(static_cast<size_t>(ggml_nbytes(c) / sizeof(float) + 1));
-                const size_t span = (ne[0] - 1) * c->nb[0] + (ne[1] - 1) * c->nb[1] + (ne[2] - 1) * c->nb[2] + (ne[3] - 1) * c->nb[3] + sizeof(float);
+                const size_t span = (ne[0] - 1) * c->nb[0] + (ne[1] - 1) * c->nb[1] + (ne[2] - 1) * c->nb[2]
+                                    + (ne[3] - 1) * c->nb[3] + sizeof(float);
                 raw.resize(span / sizeof(float));
                 ggml_backend_tensor_get(c, raw.data(), 0, span);
                 size_t i = 0;
@@ -504,7 +549,8 @@ void LaneNet::debug(const std::string& name, std::vector<float>& out, std::vecto
                     for (int64_t i2 = 0; i2 < ne[2]; i2++)
                         for (int64_t i1 = 0; i1 < ne[1]; i1++)
                             for (int64_t i0 = 0; i0 < ne[0]; i0++)
-                                out[i++] = raw[(i0 * c->nb[0] + i1 * c->nb[1] + i2 * c->nb[2] + i3 * c->nb[3]) / sizeof(float)];
+                                out[i++] = raw[(i0 * c->nb[0] + i1 * c->nb[1] + i2 * c->nb[2] + i3 * c->nb[3])
+                                               / sizeof(float)];
             }
             return;
         }

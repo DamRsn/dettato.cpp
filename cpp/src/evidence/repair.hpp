@@ -22,7 +22,12 @@ struct Cand {
  * Repairer.candidates for one window: logits (n, RepairerNet::N_OUT) -> n edited notes, then 2 n insertion proposals
  * (note-major, slot-minor). on / dur: the window-relative onsets and durations the network saw.
  */
-void candidates(const float* logits, int n, const int* pitch, const float* on, const float* dur, const RepairerNet& net,
+void candidates(const float* logits,
+                int n,
+                const int* pitch,
+                const float* on,
+                const float* dur,
+                const RepairerNet& net,
                 std::vector<Cand>& out);
 
 /** A window of EvidenceRepairer.edits: notes k[lo, hi) with onsets in [t0, t0 + 8). */
@@ -43,8 +48,8 @@ struct Edits {
 void addEdits(const WindowSpan& w, const std::vector<Cand>& c, Edits& e);
 
 /** EvidenceRepairer.apply (with _safe_dedup_idx): the repaired notes, and the counts. */
-std::vector<RepairedNote> applyEdits(const std::vector<InNote>& k, const Edits& e, double keep_th, double insert_th,
-                                     RepairInfo* info);
+std::vector<RepairedNote>
+    applyEdits(const std::vector<InNote>& k, const Edits& e, double keep_th, double insert_th, RepairInfo* info);
 
 /** SLEEF's expf (u10, the AVX2 + FMA build torch uses for Vectorized<float>::exp), in scalar code. */
 float sleefExpF(float d);

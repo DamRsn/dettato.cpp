@@ -24,9 +24,10 @@ class LaneNet
 public:
     struct Taps {
         bool hidden = false; // the heads' input, (C, lane, frame) per window
-        bool stem = false;   // the stem output on lanes 0..87, (C, lane, frame) per window
-        bool debug = false;  // intermediate tensors for the parity tests
-        bool f16 = false;    // read the taps back as float16 (half the transfer; the Python package accumulates them in f16)
+        bool stem = false; // the stem output on lanes 0..87, (C, lane, frame) per window
+        bool debug = false; // intermediate tensors for the parity tests
+        bool f16 =
+            false; // read the taps back as float16 (half the transfer; the Python package accumulates them in f16)
     };
 
     LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps);
@@ -75,20 +76,20 @@ private:
     const Backend& mBe;
     int mBatch, mT10, mT20, mT40, mC, mLanes, mLanesStem, mBins, mInCh, mHeads, mNH, mGruH, mKt;
     ggml_tensor* mPmixS = nullptr; // [K + 1, P * P] lane-shift indicator, see py/convert.py pmix_shift
-    bool mFlashAttn = true;        // fused attention (ggml_flash_attn_ext); DETTATO_FLASH_ATTN=0 for the explicit path
-    bool mPmixBroadcast = true;    // PitchMix's matmul broadcasts the lane matrices over the batch (dim 3); where the
-                                   // backend cannot (Backend::matmulBroadcastsDim3), they are repeated per window
+    bool mFlashAttn = true; // fused attention (ggml_flash_attn_ext); DETTATO_FLASH_ATTN=0 for the explicit path
+    bool mPmixBroadcast = true; // PitchMix's matmul broadcasts the lane matrices over the batch (dim 3); where the
+    // backend cannot (Backend::matmulBroadcastsDim3), they are repeated per window
 
     ggml_context* mCtx = nullptr;
     ggml_cgraph* mGraph = nullptr;
     ggml_gallocr_t mAlloc = nullptr;
 
     ggml_tensor* mIn = nullptr;
-    ggml_tensor* mPos = nullptr;     // I32 [T40], rotary positions
-    ggml_tensor* mRevT = nullptr;    // I32 [T40], T40-1 .. 0
-    ggml_tensor* mRevTN = nullptr;   // I32 [T40, N], the same per sequence
-    ggml_tensor* mRows = nullptr;    // I64 [T40], 0 .. T40-1
-    ggml_tensor* mH0 = nullptr;      // F32 [H, N, 2], zeros
+    ggml_tensor* mPos = nullptr; // I32 [T40], rotary positions
+    ggml_tensor* mRevT = nullptr; // I32 [T40], T40-1 .. 0
+    ggml_tensor* mRevTN = nullptr; // I32 [T40, N], the same per sequence
+    ggml_tensor* mRows = nullptr; // I64 [T40], 0 .. T40-1
+    ggml_tensor* mH0 = nullptr; // F32 [H, N, 2], zeros
     ggml_tensor* mLogits = nullptr;
     ggml_tensor* mHidden = nullptr;
     ggml_tensor* mStem = nullptr;

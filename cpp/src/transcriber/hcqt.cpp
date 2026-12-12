@@ -93,7 +93,7 @@ void Hcqt::compute(const float* x, size_t n, float* out, float* p_out) const
         }
     }
     size_t ch = 0;
-    for (int s : mShifts) {
+    for (int s: mShifts) {
         const int a = s + mShiftLo;
         float* o = out + ch * static_cast<size_t>(T) * F;
         for (int t = 0; t < T; t++) {
@@ -104,7 +104,7 @@ void Hcqt::compute(const float* x, size_t n, float* out, float* p_out) const
         }
         ch++;
     }
-    for (const Extra& e : mExtra) {
+    for (const Extra& e: mExtra) {
         std::vector<float> px(static_cast<size_t>(T) * e.stft->bins());
         e.stft->compute(x, n, T, px.data());
         float* o = out + ch * static_cast<size_t>(T) * F;

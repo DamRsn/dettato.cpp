@@ -30,7 +30,7 @@ public:
 
     struct Debug {
         double gain = 0;
-        std::vector<float> x16;        // the 16 kHz signal used
+        std::vector<float> x16; // the 16 kHz signal used
         std::vector<float> lo, hi, cq; // (T, bands), before the float16 rounding
         double resample_ms = 0, lo_ms = 0, hi_ms = 0, cq_ms = 0;
     };
@@ -40,8 +40,12 @@ public:
      * @param T out: the number of frames.
      * @return (T, bands()) row-major, float16 values.
      */
-    std::vector<float> compute(const float* x44, size_t n, int& T, const std::vector<float>* x16 = nullptr,
-                               Debug* dbg = nullptr, int threads = 0) const;
+    std::vector<float> compute(const float* x44,
+                               size_t n,
+                               int& T,
+                               const std::vector<float>* x16 = nullptr,
+                               Debug* dbg = nullptr,
+                               int threads = 0) const;
 
     /** level_gain: 10^(-18/20) / (rms + 1e-9), rms in float64 with numpy's summation order. */
     static double levelGain(const float* x, size_t n);

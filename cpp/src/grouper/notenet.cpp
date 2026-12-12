@@ -32,7 +32,8 @@ struct NoteNet::Graph {
     bool debug = false;
     std::unique_ptr<StaticGraph> g;
     ggml_tensor *X = nullptr, *R = nullptr, *hd = nullptr, *prof = nullptr, *scal = nullptr, *s15 = nullptr;
-    ggml_tensor *pitch = nullptr, *rowOn = nullptr, *csOn = nullptr, *csOff = nullptr, *len = nullptr, *csZero = nullptr;
+    ggml_tensor *pitch = nullptr, *rowOn = nullptr, *csOn = nullptr, *csOff = nullptr, *len = nullptr,
+                *csZero = nullptr;
     ggml_tensor *cosv = nullptr, *sinv = nullptr, *mask = nullptr;
     ggml_tensor *heads = nullptr, *hidden = nullptr;
     std::vector<std::pair<std::string, ggml_tensor*>> dbg;
@@ -41,8 +42,8 @@ struct NoteNet::Graph {
 namespace
 {
     constexpr int MAX_NODES = 4096;
-    constexpr float LN_EPS = 1e-5f;    // nn.LayerNorm
-    constexpr float LN2D_EPS = 1e-6f;  // model.py LayerNorm2d
+    constexpr float LN_EPS = 1e-5f; // nn.LayerNorm
+    constexpr float LN2D_EPS = 1e-6f; // model.py LayerNorm2d
     constexpr int N_SCAL = 11;
 
     ggml_tensor* mlp2(ggml_context* ctx, const ModelFile& mf, const std::string& p, ggml_tensor* x)
@@ -52,7 +53,9 @@ namespace
     }
 } // namespace
 
-NoteNet::NoteNet(const ModelFile& mf, const Backend& be) : mBe(be), mMf(mf)
+NoteNet::NoteNet(const ModelFile& mf, const Backend& be)
+    : mBe(be)
+    , mMf(mf)
 {
     mD = static_cast<int>(mf.u32("gr.d"));
     mHeads = static_cast<int>(mf.u32("gr.heads"));
@@ -94,10 +97,10 @@ ggml_tensor* NoteNet::lblock(ggml_context* ctx, ggml_tensor* x, const LBlockW& w
     if (B > 1 && !mBe.matmulBroadcastsDim3()) {
         pm = ggml_repeat_4d(ctx, pm, P, P, C, B); // [Pj, Pi, C, B] (Backend::matmulBroadcastsDim3)
     }
-    y = ggml_mul_mat(ctx, pm, y);                                                                         // [Pi, T, C, B]
+    y = ggml_mul_mat(ctx, pm, y); // [Pi, T, C, B]
     accF32(y);
     y = ggml_cont(ctx, ggml_permute(ctx, y, 1, 2, 0, 3)); // [C, P, T, B]
-    y = ggml_add(ctx, y, w.pm_bias);                      // the dw bias through (I + PitchMix): per (channel, lane)
+    y = ggml_add(ctx, y, w.pm_bias); // the dw bias through (I + PitchMix): per (channel, lane)
     // LayerNorm2d over channels (affine folded into pw1) -> pw1 -> GELU -> pw2 (gamma folded), residual
     ggml_tensor* h = ggml_norm(ctx, ggml_reshape_2d(ctx, y, C, P * T * B), LN2D_EPS);
     h = ggml_gelu_erf(ctx, linear(ctx, w.pw1_w, w.pw1_b, h));
@@ -122,7 +125,7 @@ ggml_tensor* NoteNet::lattn(ggml_context* ctx, ggml_tensor* x, const LAttnW& w)
     accF32(kq);
     kq = ggml_soft_max_ext(ctx, kq, w.mask, 1.0f / std::sqrt(static_cast<float>(D)), 0.0f);
     ggml_tensor* vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3)); // [P, D, NH, N]
-    ggml_tensor* o = ggml_mul_mat(ctx, vt, kq);                         // [D, Pq, NH, N]
+    ggml_tensor* o = ggml_mul_mat(ctx, vt, kq); // [D, Pq, NH, N]
     accF32(o);
     o = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3)); // [D, NH, P, N]
     o = linear(ctx, w.out_w, w.out_b, ggml_reshape_3d(ctx, o, C, P, N));
@@ -136,7 +139,9 @@ ggml_tensor* NoteNet::block(ggml_context* ctx, Graph& g, ggml_tensor* x, const B
     ggml_tensor* qkv = linear(ctx, w.qkv_w, w.qkv_b, ggml_norm(ctx, x, LN_EPS)); // [5d, N*B]
     qkv = ggml_reshape_3d(ctx, qkv, 5 * d, N, B);
     const size_t es = ggml_element_size(qkv);
-    auto view = [&](int64_t off) { return ggml_view_4d(ctx, qkv, D, H, N, B, D * es, qkv->nb[1], qkv->nb[2], off * es); };
+    auto view = [&](int64_t off) {
+        return ggml_view_4d(ctx, qkv, D, H, N, B, D * es, qkv->nb[1], qkv->nb[2], off * es);
+    };
     // rope_time on onset * pos_scale: x cos + rot(x) sin, cos / sin [D, 1, N, B] broadcast over the heads
     ggml_tensor* q = ggml_add(ctx, ggml_mul(ctx, view(0), g.cosv), ggml_mul(ctx, view(3 * d), g.sinv));
     ggml_tensor* k = ggml_add(ctx, ggml_mul(ctx, view(d), g.cosv), ggml_mul(ctx, view(4 * d), g.sinv));
@@ -147,7 +152,7 @@ ggml_tensor* NoteNet::block(ggml_context* ctx, Graph& g, ggml_tensor* x, const B
     accF32(kq);
     kq = ggml_soft_max_ext(ctx, kq, g.mask, 1.0f / std::sqrt(static_cast<float>(D)), 0.0f);
     ggml_tensor* vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3)); // [N, D, H, B]
-    ggml_tensor* o = ggml_mul_mat(ctx, vt, kq);                         // [D, Nq, H, B]
+    ggml_tensor* o = ggml_mul_mat(ctx, vt, kq); // [D, Nq, H, B]
     accF32(o);
     o = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3)); // [D, H, N, B]
     x = ggml_add(ctx, x, linear(ctx, w.o_w, w.o_b, ggml_reshape_2d(ctx, o, d, static_cast<int64_t>(N) * B)));
@@ -198,40 +203,55 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
     ggml_tensor* y = ggml_conv_2d_direct(ctx, mf.tensor("gr.lf.stem.w"), G->X, 3, mTs, 1, 0, 1, 1);
     y = ggml_add(ctx, y, ggml_reshape_4d(ctx, mf.tensor("gr.lf.stem.b"), 1, 1, C, 1));
     y = ggml_cont(ctx, ggml_permute(ctx, y, 1, 2, 0, 3)); // [C, P, Tq, B]
-    DTT_CHECK(y->ne[1] == P && y->ne[2] == Tq, "LaneFront stem output %lld x %lld, expected %lld x %lld",
-              static_cast<long long>(y->ne[1]), static_cast<long long>(y->ne[2]), static_cast<long long>(P),
+    DTT_CHECK(y->ne[1] == P && y->ne[2] == Tq,
+              "LaneFront stem output %lld x %lld, expected %lld x %lld",
+              static_cast<long long>(y->ne[1]),
+              static_cast<long long>(y->ne[2]),
+              static_cast<long long>(P),
               static_cast<long long>(Tq));
     ggml_tensor* occ = linear(ctx, mf.tensor("gr.lf.occ.w"), mf.tensor("gr.lf.occ.b"), G->R);
     y = ggml_add(ctx, y, ggml_reshape_4d(ctx, occ, C, P, Tq, B));
     mark(y, "lf_y0");
     for (int i = 0; i < mLaneDepth; i++) {
         const std::string q = format("gr.lf.blk.%d", i);
-        y = lblock(ctx, y,
-                   LBlockW{mf.tensor(q + ".dw_w"), mf.tensor(q + ".pmix"), mf.tensor(q + ".pm_bias"), mf.tensor(q + ".pw1.w"),
-                           mf.tensor(q + ".pw1.b"), mf.tensor(q + ".pw2.w"), mf.tensor(q + ".pw2.b")},
+        y = lblock(ctx,
+                   y,
+                   LBlockW {mf.tensor(q + ".dw_w"),
+                            mf.tensor(q + ".pmix"),
+                            mf.tensor(q + ".pm_bias"),
+                            mf.tensor(q + ".pw1.w"),
+                            mf.tensor(q + ".pw1.b"),
+                            mf.tensor(q + ".pw2.w"),
+                            mf.tensor(q + ".pw2.b")},
                    mDil[i]);
         mark(y, format("lf_blk%d", i).c_str());
-        for (int a : mAttnAt) {
+        for (int a: mAttnAt) {
             if (a == i) {
                 const std::string r = format("gr.lf.attn.%d", i);
-                y = lattn(ctx, y,
-                          LAttnW{mf.tensor(r + ".qkv.w"), mf.tensor(r + ".qkv.b"), mf.tensor(r + ".out.w"), mf.tensor(r + ".out.b"),
-                                 mf.tensor(r + ".mask")});
+                y = lattn(ctx,
+                          y,
+                          LAttnW {mf.tensor(r + ".qkv.w"),
+                                  mf.tensor(r + ".qkv.b"),
+                                  mf.tensor(r + ".out.w"),
+                                  mf.tensor(r + ".out.b"),
+                                  mf.tensor(r + ".mask")});
                 mark(y, format("lf_attn%d", i).c_str());
             }
         }
     }
     // read at each note: its lane at the onset frame, and averaged over its frames (a time cumsum with a zero first row)
     ggml_tensor* at_on = ggml_get_rows(ctx, ggml_reshape_2d(ctx, y, C, P * Tq * B), G->rowOn); // [C, NB]
-    ggml_tensor* yt = ggml_cont(ctx, ggml_permute(ctx, y, 1, 2, 0, 3));                          // [Tq, C, P, B]
+    ggml_tensor* yt = ggml_cont(ctx, ggml_permute(ctx, y, 1, 2, 0, 3)); // [Tq, C, P, B]
     // the zero first row is concatenated, not padded: ggml-metal before v1.0.0 cannot pad at the front
-    ggml_tensor* cs = ggml_concat(ctx, G->csZero, ggml_cumsum(ctx, yt), 0);                      // [Tq + 1, C, P, B]
-    cs = ggml_cont(ctx, ggml_permute(ctx, cs, 1, 0, 2, 3));                                      // [C, Tq + 1, P, B]
+    ggml_tensor* cs = ggml_concat(ctx, G->csZero, ggml_cumsum(ctx, yt), 0); // [Tq + 1, C, P, B]
+    cs = ggml_cont(ctx, ggml_permute(ctx, cs, 1, 0, 2, 3)); // [C, Tq + 1, P, B]
     ggml_tensor* cs2 = ggml_reshape_2d(ctx, cs, C, (Tq + 1) * P * B);
-    ggml_tensor* mean = ggml_div(ctx, ggml_sub(ctx, ggml_get_rows(ctx, cs2, G->csOff), ggml_get_rows(ctx, cs2, G->csOn)), G->len);
+    ggml_tensor* mean =
+        ggml_div(ctx, ggml_sub(ctx, ggml_get_rows(ctx, cs2, G->csOff), ggml_get_rows(ctx, cs2, G->csOn)), G->len);
     mark(at_on, "lf_at_on");
     mark(mean, "lf_mean");
-    ggml_tensor* lanes = linear(ctx, mf.tensor("gr.lf.read.w"), mf.tensor("gr.lf.read.b"), ggml_concat(ctx, at_on, mean, 0));
+    ggml_tensor* lanes =
+        linear(ctx, mf.tensor("gr.lf.read.w"), mf.tensor("gr.lf.read.b"), ggml_concat(ctx, at_on, mean, 0));
     mark(lanes, "lanes");
 
     // ---- note tokens
@@ -239,7 +259,8 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
     ggml_tensor* pr = mlp2(ctx, mf, "gr.prof", G->prof);
     mark(hd, "hd");
     mark(pr, "prof");
-    ggml_tensor* xn = ggml_add(ctx, ggml_get_rows(ctx, mf.tensor("gr.pitch_emb"), G->pitch), mlp2(ctx, mf, "gr.feat", G->scal));
+    ggml_tensor* xn =
+        ggml_add(ctx, ggml_get_rows(ctx, mf.tensor("gr.pitch_emb"), G->pitch), mlp2(ctx, mf, "gr.feat", G->scal));
     mark(xn, "x_note");
     ggml_tensor* f = ggml_norm(ctx, G->s15, LN_EPS); // s15_ln per tap (affine folded into s15.0)
     f = mlp2(ctx, mf, "gr.s15", ggml_reshape_2d(ctx, f, static_cast<int64_t>(mTapDim) * mNTaps, NB));
@@ -250,13 +271,23 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
     mark(x, "ln_in");
     for (int i = 0; i < mDepth; i++) {
         const std::string q = format("gr.blk.%d", i);
-        x = block(ctx, *G, x,
-                  BlockW{mf.tensor(q + ".qkv.w"), mf.tensor(q + ".qkv.b"), mf.tensor(q + ".o.w"), mf.tensor(q + ".o.b"),
-                         mf.tensor(q + ".ff0.w"), mf.tensor(q + ".ff0.b"), mf.tensor(q + ".ff2.w"), mf.tensor(q + ".ff2.b")},
-                  N, B);
+        x = block(ctx,
+                  *G,
+                  x,
+                  BlockW {mf.tensor(q + ".qkv.w"),
+                          mf.tensor(q + ".qkv.b"),
+                          mf.tensor(q + ".o.w"),
+                          mf.tensor(q + ".o.b"),
+                          mf.tensor(q + ".ff0.w"),
+                          mf.tensor(q + ".ff0.b"),
+                          mf.tensor(q + ".ff2.w"),
+                          mf.tensor(q + ".ff2.b")},
+                  N,
+                  B);
         mark(x, format("blk%d", i).c_str());
     }
-    G->hidden = ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, x, LN_EPS), mf.tensor("gr.ln_out.w")), mf.tensor("gr.ln_out.b"));
+    G->hidden =
+        ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, x, LN_EPS), mf.tensor("gr.ln_out.w")), mf.tensor("gr.ln_out.b"));
     G->heads = linear(ctx, mf.tensor("gr.heads.w"), mf.tensor("gr.heads.b"), G->hidden);
     sg.output(G->hidden, "h");
     sg.output(G->heads, "heads");
@@ -287,7 +318,13 @@ void NoteNet::resize(Inputs& in, int B, int N, int Tf, const GroupFront& fr) con
     in.mask.assign(NB, -INFINITY);
 }
 
-void NoteNet::fillSlot(Inputs& in, int b, const GroupFront& fr, const float* notes, int nr, const float* feat, const float* X,
+void NoteNet::fillSlot(Inputs& in,
+                       int b,
+                       const GroupFront& fr,
+                       const float* notes,
+                       int nr,
+                       const float* feat,
+                       const float* X,
                        const float* P) const
 {
     constexpr int NC = GroupFront::NOTE_COLS;
@@ -311,8 +348,16 @@ void NoteNet::fillSlot(Inputs& in, int b, const GroupFront& fr, const float* not
     fr.hdemixRaw(P, Tf, nt.data(), mk.data(), N, in.hd.data() + nb0 * mHdIn);
     fr.profRaw(xslot, Tf, nt.data(), N, in.prof.data() + nb0 * mProfIn);
     std::vector<int> on(N), off(N), lane(N);
-    GroupFront::rasters(nt.data(), mk.data(), N, Tq, mP, 100.0f / static_cast<float>(mTs),
-                        in.R.data() + static_cast<size_t>(b) * Tq * mP * 4, on.data(), off.data(), lane.data());
+    GroupFront::rasters(nt.data(),
+                        mk.data(),
+                        N,
+                        Tq,
+                        mP,
+                        100.0f / static_cast<float>(mTs),
+                        in.R.data() + static_cast<size_t>(b) * Tq * mP * 4,
+                        on.data(),
+                        off.data(),
+                        lane.data());
     for (int j = 0; j < N; j++) {
         const float* r = nt.data() + static_cast<size_t>(j) * NC;
         const size_t q = nb0 + j;
@@ -417,7 +462,7 @@ void NoteNet::hidden(std::vector<float>& out) const
 std::vector<std::string> NoteNet::debugNames() const
 {
     std::vector<std::string> n;
-    for (auto& [name, t] : mG->dbg) {
+    for (auto& [name, t]: mG->dbg) {
         n.push_back(name);
     }
     return n;
@@ -425,7 +470,7 @@ std::vector<std::string> NoteNet::debugNames() const
 
 void NoteNet::debug(const std::string& name, std::vector<float>& out, std::vector<int64_t>& ne) const
 {
-    for (auto& [n, t] : mG->dbg) {
+    for (auto& [n, t]: mG->dbg) {
         if (n == name) {
             readTensor(t, out);
             ne.assign(t->ne, t->ne + 4);

@@ -38,7 +38,7 @@ void DrumDecoder::peaks(const float* prob, int T, int L, float th, int gap, std:
     std::vector<char> cand(L);
     for (int t = 0; t < T; t++) {
         const float* p = prob + static_cast<size_t>(t) * L;
-        const float* left = prob + static_cast<size_t>(t > 0 ? t - 1 : 0) * L;      // the first row repeated
+        const float* left = prob + static_cast<size_t>(t > 0 ? t - 1 : 0) * L; // the first row repeated
         const float* right = prob + static_cast<size_t>(t + 1 < T ? t + 1 : T - 1) * L; // the last row repeated
         for (int l = 0; l < L; l++) {
             const bool c = p[l] >= th && p[l] >= left[l] && p[l] >= right[l];
@@ -92,7 +92,7 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model,
             const double o = static_cast<double>(fr[i]) / fps;
             const int k = timpani_keys[ln[i]];
             bool repeat = false;
-            for (double q : seen[k]) {
+            for (double q: seen[k]) {
                 repeat = repeat || std::abs(o - q) <= timpani_repeat;
             }
             if (repeat) {
@@ -114,7 +114,7 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model,
     // with them a float64 one; the rounding to 3 decimals gives the same value either way.
     std::vector<DrumHit> hits;
     hits.reserve(order.size());
-    for (size_t i : order) {
+    for (size_t i: order) {
         const double v = std::min(std::max(vs[i], 0.05), 1.0);
         hits.push_back({pyRound(on[i], 4), pyRound(on[i] + hit_length, 4), ks[i], static_cast<float>(pyRound(v, 3))});
         if (sources != nullptr) {

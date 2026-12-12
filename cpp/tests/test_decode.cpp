@@ -31,14 +31,14 @@ struct Maps {
     }
     std::vector<dtt::DecodedNote> decode() const
     {
-        return dtt::decodeVoice(on.data(), fr.data(), off.data(), T, L, HOP, dtt::DecodeParams{});
+        return dtt::decodeVoice(on.data(), fr.data(), off.data(), T, L, HOP, dtt::DecodeParams {});
     }
 };
 } // namespace
 
 TEST_CASE("silence decodes to no notes", "[pure][decode]")
 {
-    CHECK(Maps{}.decode().empty());
+    CHECK(Maps {}.decode().empty());
 }
 
 TEST_CASE("one clean note decodes to one note at its lane's pitch", "[pure][decode]")
@@ -56,8 +56,8 @@ TEST_CASE("notes come out sorted by onset, one per peak", "[pure][decode]")
 {
     Maps m;
     m.note(48, 120, 150); // MIDI 69
-    m.note(39, 20, 60);   // MIDI 60
-    m.note(43, 20, 80);   // MIDI 64, same onset
+    m.note(39, 20, 60); // MIDI 60
+    m.note(43, 20, 80); // MIDI 64, same onset
     const auto notes = m.decode();
     REQUIRE(notes.size() == 3);
     for (size_t i = 1; i < notes.size(); i++) {
@@ -66,14 +66,15 @@ TEST_CASE("notes come out sorted by onset, one per peak", "[pure][decode]")
     CHECK(notes.back().pitch == 69);
 }
 
-TEST_CASE("an onset peak without frame activity is a minimum-length note; one below threshold is nothing", "[pure][decode]")
+TEST_CASE("an onset peak without frame activity is a minimum-length note; one below threshold is nothing",
+          "[pure][decode]")
 {
     Maps m;
     m.on[30 * L + 10] = 0.95f; // above on_th (0.25), no frame activity: the note ends where the frame map is low
     auto notes = m.decode();
     REQUIRE(notes.size() == 1);
     CHECK(notes[0].pitch == 31);
-    CHECK(std::abs(notes[0].offset - notes[0].onset - dtt::DecodeParams{}.min_dur) < 1e-12);
+    CHECK(std::abs(notes[0].offset - notes[0].onset - dtt::DecodeParams {}.min_dur) < 1e-12);
 
     Maps quiet;
     quiet.on[30 * L + 10] = 0.2f;

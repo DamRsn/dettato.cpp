@@ -61,12 +61,13 @@ int defaultThreadCount()
     CPU_ZERO(&allowed);
     const bool have_mask = sched_getaffinity(0, sizeof(allowed), &allowed) == 0;
     const std::set<int> pcores = parseList("/sys/devices/cpu_core/cpus"); // hybrid Intel: the performance cores
-    std::set<int> cores;                                                   // one entry per physical core
+    std::set<int> cores; // one entry per physical core
     for (int c = 0; c < CPU_SETSIZE; c++) {
         if ((have_mask && !CPU_ISSET(c, &allowed)) || (!pcores.empty() && !pcores.contains(c))) {
             continue;
         }
-        const auto sib = parseList("/sys/devices/system/cpu/cpu" + std::to_string(c) + "/topology/thread_siblings_list");
+        const auto sib =
+            parseList("/sys/devices/system/cpu/cpu" + std::to_string(c) + "/topology/thread_siblings_list");
         if (!sib.empty()) {
             cores.insert(*sib.begin());
         }
@@ -82,8 +83,9 @@ int defaultThreadCount()
     DWORD bytes = 0;
     GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
     std::vector<char> buf(bytes);
-    if (bytes > 0 && GetLogicalProcessorInformationEx(RelationProcessorCore,
-                                                      reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()), &bytes)) {
+    if (bytes > 0
+        && GetLogicalProcessorInformationEx(
+            RelationProcessorCore, reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()), &bytes)) {
         int best = -1; // the highest efficiency class is the performance tier
         for (DWORD o = 0; o < bytes;) {
             const auto* info = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf.data() + o);

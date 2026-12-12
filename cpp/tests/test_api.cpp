@@ -50,7 +50,7 @@ std::vector<float> testSignal(double rate, int reps = 1)
     };
     const Tone tones[] = {{60, 0.5, 1.9}, {64, 2.0, 3.4}, {67, 3.5, 4.9}, {72, 5.0, 6.5}};
     std::vector<float> x(static_cast<size_t>(8.0 * rate), 0.0f);
-    for (const Tone& t : tones) {
+    for (const Tone& t: tones) {
         const double f0 = 440.0 * std::pow(2.0, (t.pitch - 69) / 12.0);
         for (size_t i = static_cast<size_t>(t.t0 * rate); i < static_cast<size_t>(t.t1 * rate); i++) {
             const double s = static_cast<double>(i) / rate - t.t0;
@@ -88,8 +88,13 @@ bool hasNote(const dtt::Transcription& r, int pitch, double onset)
 TEST_CASE("describe() names every error", "[pure][api]")
 {
     using E = dtt::Error;
-    for (E e : {E::FileNotFound, E::InvalidCheckpoint, E::UnsupportedCheckpointVersion, E::DeviceUnavailable, E::Cancelled,
-                E::InvalidArgument, E::Internal}) {
+    for (E e: {E::FileNotFound,
+               E::InvalidCheckpoint,
+               E::UnsupportedCheckpointVersion,
+               E::DeviceUnavailable,
+               E::Cancelled,
+               E::InvalidArgument,
+               E::Internal}) {
         CHECK(std::string(dtt::describe(e)).size() > 3);
     }
 }
@@ -140,14 +145,15 @@ TEST_CASE("a tone sequence comes out as its notes", "[model]")
     CHECK(hasNote(*r, 67, 3.5));
     CHECK(hasNote(*r, 72, 5.0));
     CHECK(std::abs(r->tuning_cents) < 5.0);
-    for (const dtt::Note& n : r->notes) {
+    for (const dtt::Note& n: r->notes) {
         REQUIRE(n.track >= 0);
         REQUIRE(static_cast<size_t>(n.track) < r->tracks.size());
         CHECK(n.offset > n.onset);
         CHECK(n.velocity >= 1);
         CHECK(n.velocity <= 127);
     }
-    CHECK(std::is_sorted(r->notes.begin(), r->notes.end(), [](const dtt::Note& a, const dtt::Note& b) { return a.onset < b.onset; }));
+    CHECK(std::is_sorted(
+        r->notes.begin(), r->notes.end(), [](const dtt::Note& a, const dtt::Note& b) { return a.onset < b.onset; }));
     REQUIRE(!overall.empty());
     CHECK(std::is_sorted(overall.begin(), overall.end()));
     CHECK(overall.back() <= 1.0f);
@@ -220,7 +226,7 @@ TEST_CASE("transcribe() checks its arguments and can be cancelled", "[model]")
     REQUIRE(rd.has_value());
     CHECK(hasNote(*rd, 60, 0.5));
     CHECK(hasNote(*rd, 72, 5.0));
-    CHECK(p.transcribe(std::span<const float>{}, 44100.0).has_value()); // and an empty signal is not an error
+    CHECK(p.transcribe(std::span<const float> {}, 44100.0).has_value()); // and an empty signal is not an error
 }
 
 namespace
@@ -228,7 +234,7 @@ namespace
 std::vector<const dtt::Note*> pitched(const dtt::Transcription& r)
 {
     std::vector<const dtt::Note*> v;
-    for (const dtt::Note& n : r.notes) {
+    for (const dtt::Note& n: r.notes) {
         if (!r.tracks[n.track].is_drum) {
             v.push_back(&n);
         }
@@ -241,8 +247,10 @@ size_t matched(const dtt::Transcription& a, const dtt::Transcription& b)
 {
     size_t m = 0;
     const auto pb = pitched(b);
-    for (const dtt::Note* n : pitched(a)) {
-        m += std::any_of(pb.begin(), pb.end(), [&](const dtt::Note* q) { return q->pitch == n->pitch && std::abs(q->onset - n->onset) < 0.02; });
+    for (const dtt::Note* n: pitched(a)) {
+        m += std::any_of(pb.begin(), pb.end(), [&](const dtt::Note* q) {
+            return q->pitch == n->pitch && std::abs(q->onset - n->onset) < 0.02;
+        });
     }
     return m;
 }
@@ -286,10 +294,20 @@ TEST_CASE("the first GPU gives the CPU's notes", "[model][gpu]")
     REQUIRE(rc.has_value());
 
     const size_t nc = pitched(*rc).size(), ng = pitched(*rg).size();
-    std::printf("GPU: 40 s in %.2f s; pitched notes CPU %zu, GPU %zu, matched %zu / %zu; drum hits CPU %zu (%s), GPU %zu (%s); "
-                "tracks CPU %zu, GPU %zu\n",
-                secs, nc, ng, matched(*rc, *rg), matched(*rg, *rc), drumHits(*rc), rc->drum_model.c_str(), drumHits(*rg),
-                rg->drum_model.c_str(), rc->tracks.size(), rg->tracks.size());
+    std::printf(
+        "GPU: 40 s in %.2f s; pitched notes CPU %zu, GPU %zu, matched %zu / %zu; drum hits CPU %zu (%s), GPU %zu (%s); "
+        "tracks CPU %zu, GPU %zu\n",
+        secs,
+        nc,
+        ng,
+        matched(*rc, *rg),
+        matched(*rg, *rc),
+        drumHits(*rc),
+        rc->drum_model.c_str(),
+        drumHits(*rg),
+        rg->drum_model.c_str(),
+        rc->tracks.size(),
+        rg->tracks.size());
     CHECK(hasNote(*rg, 60, 0.5));
     CHECK(hasNote(*rg, 64, 2.0));
     CHECK(hasNote(*rg, 67, 3.5));
@@ -335,12 +353,16 @@ TEST_CASE("Auto loads on a GPU that runs everything, else on the CPU", "[model]"
     auto p = dtt::Pipeline::load(testModel(), o);
     INFO(why);
     REQUIRE(p.has_value());
-    std::printf("Auto: %s (%s)%s%s\n", p->device().name.c_str(), p->device().backend.c_str(), why.empty() ? "" : "; ", why.c_str());
+    std::printf("Auto: %s (%s)%s%s\n",
+                p->device().name.c_str(),
+                p->device().backend.c_str(),
+                why.empty() ? "" : "; ",
+                why.c_str());
     const auto devs = dtt::availableDevices();
     if (p->device().backend == "CPU" && devs.size() > 1) {
         CHECK(!why.empty()); // it says why the GPU was passed over
     }
-    for (const dtt::Device& d : devs) {
+    for (const dtt::Device& d: devs) {
         CHECK(d.backend != "MTL"); // reported as "Metal"
     }
     const auto r = p->transcribe(testSignal(16000.0), 16000.0);

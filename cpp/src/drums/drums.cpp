@@ -15,7 +15,8 @@ namespace dtt
 {
 
 DrumTranscriber::DrumTranscriber(const ModelFile& mf, const Backend& be)
-    : mFeatures(std::make_unique<DrumFeatures>(mf)), mNets(std::make_unique<DrumNets>(mf, be))
+    : mFeatures(std::make_unique<DrumFeatures>(mf))
+    , mNets(std::make_unique<DrumNets>(mf, be))
 {
     mSampleRate = static_cast<int>(mf.u32("dr.sample_rate"));
     mMinSourceRate = static_cast<int>(mf.u32("dr.min_source_rate"));
@@ -31,7 +32,8 @@ std::vector<DrumHit> DrumTranscriber::transcribe(const float* audio44k, size_t n
     return transcribe(audio44k, n, info, nullptr, nullptr, nullptr, false);
 }
 
-std::vector<DrumHit> DrumTranscriber::transcribe(const float* audio44k, size_t n, const float* audio16k, size_t n16, DrumInfo* info) const
+std::vector<DrumHit> DrumTranscriber::transcribe(
+    const float* audio44k, size_t n, const float* audio16k, size_t n16, DrumInfo* info) const
 {
     if (audio16k == nullptr) {
         return transcribe(audio44k, n, info);
@@ -45,8 +47,13 @@ std::vector<DrumHit> DrumTranscriber::transcribe(const float* audio44k, size_t n
     return transcribe(audio44k, n, info, &x16, nullptr, nullptr, false);
 }
 
-std::vector<DrumHit> DrumTranscriber::transcribe(const float* audio44k, size_t n, DrumInfo* info, const std::vector<float>* x16,
-                                                 DrumTaps* taps, DrumTiming* timing, bool all_models) const
+std::vector<DrumHit> DrumTranscriber::transcribe(const float* audio44k,
+                                                 size_t n,
+                                                 DrumInfo* info,
+                                                 const std::vector<float>* x16,
+                                                 DrumTaps* taps,
+                                                 DrumTiming* timing,
+                                                 bool all_models) const
 {
     using Clock = std::chrono::steady_clock;
     const auto t0 = Clock::now();

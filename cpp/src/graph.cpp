@@ -7,10 +7,13 @@
 namespace dtt
 {
 
-StaticGraph::StaticGraph(const Backend& be, int max_nodes) : mBe(be)
+StaticGraph::StaticGraph(const Backend& be, int max_nodes)
+    : mBe(be)
 {
-    ggml_init_params ip = {ggml_tensor_overhead() * static_cast<size_t>(max_nodes) * 4 + ggml_graph_overhead_custom(max_nodes, false),
-                           nullptr, true};
+    ggml_init_params ip = {ggml_tensor_overhead() * static_cast<size_t>(max_nodes) * 4
+                               + ggml_graph_overhead_custom(max_nodes, false),
+                           nullptr,
+                           true};
     mCtx = ggml_init(ip);
     DTT_CHECK(mCtx != nullptr, "ggml_init failed");
     mGraph = ggml_new_graph_custom(mCtx, max_nodes, false);
@@ -83,7 +86,8 @@ ggml_tensor* linear(ggml_context* ctx, ggml_tensor* w, ggml_tensor* b, ggml_tens
 
 void readTensor(ggml_tensor* t, std::vector<float>& out)
 {
-    DTT_CHECK(t != nullptr && t->type == GGML_TYPE_F32 && ggml_is_contiguous(t), "readTensor needs a contiguous f32 tensor");
+    DTT_CHECK(t != nullptr && t->type == GGML_TYPE_F32 && ggml_is_contiguous(t),
+              "readTensor needs a contiguous f32 tensor");
     out.resize(static_cast<size_t>(ggml_nelements(t)));
     ggml_backend_tensor_get(t, out.data(), 0, ggml_nbytes(t));
 }

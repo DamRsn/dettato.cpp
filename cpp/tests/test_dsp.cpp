@@ -87,7 +87,7 @@ TEST_CASE("PowerStft matches a direct DFT (torch.stft, center=True, zero padding
     std::mt19937 rng(7);
     std::normal_distribution<float> nd(0.0f, 1.0f);
     std::vector<float> x(300);
-    for (float& v : x) {
+    for (float& v: x) {
         v = nd(rng);
     }
     const int frames = 1 + static_cast<int>(x.size()) / hop;
@@ -117,7 +117,8 @@ TEST_CASE("PowerStft matches a direct DFT (torch.stft, center=True, zero padding
     stft.computeMagnitude(x.data(), x.size(), frames, mag.data());
     for (size_t i = 0; i < out.size(); i++) {
         const double want = out[i];
-        REQUIRE_THAT(static_cast<double>(mag[i]) * mag[i], Catch::Matchers::WithinRel(want, 1e-4) || Catch::Matchers::WithinAbs(want, 1e-6));
+        REQUIRE_THAT(static_cast<double>(mag[i]) * mag[i],
+                     Catch::Matchers::WithinRel(want, 1e-4) || Catch::Matchers::WithinAbs(want, 1e-6));
     }
 }
 

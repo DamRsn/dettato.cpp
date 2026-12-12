@@ -54,7 +54,7 @@ namespace
     {
         constexpr int levels = 4;
         const int64_t power = std::max<int64_t>(4, ceilLog2(size) / levels);
-        const int64_t step = int64_t{1} << power, mask = step - 1;
+        const int64_t step = int64_t {1} << power, mask = step - 1;
         float acc[levels] = {0.0f, 0.0f, 0.0f, 0.0f};
         int64_t i = 0;
         for (; i + step <= size;) {
@@ -99,10 +99,15 @@ struct RepairerNet::Graph {
     ggml_tensor *emb = nullptr, *cf = nullptr, *ev = nullptr, *ropeC = nullptr, *ropeS = nullptr, *mask = nullptr;
     ggml_tensor* out = nullptr;
     std::vector<std::pair<std::string, ggml_tensor*>> dbg;
-    explicit Graph(const Backend& be) : g(be, MAX_NODES) {}
+    explicit Graph(const Backend& be)
+        : g(be, MAX_NODES)
+    {
+    }
 };
 
-RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be) : mBe(be), mW(std::make_unique<W>())
+RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be)
+    : mBe(be)
+    , mW(std::make_unique<W>())
 {
     const std::string p = "ev";
     mD = static_cast<int>(mf.u32(p + ".d"));
@@ -114,9 +119,11 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be) : mBe(be), mW(s
     mUsed = static_cast<int>(mf.u32(p + ".rope_used"));
     mMaxWin = static_cast<int>(mf.u32(p + ".max_win"));
     DTT_CHECK(mNEv == N_EV, "evidence width %d != %d", mNEv, N_EV);
-    DTT_CHECK(static_cast<int>(mf.u32(p + ".n_don")) == N_DON && static_cast<int>(mf.u32(p + ".n_dr")) == N_DR &&
-                  static_cast<int>(mf.u32(p + ".n_ins_p")) == N_INS_P && static_cast<int>(mf.u32(p + ".n_ins_t")) == N_INS_T &&
-                  static_cast<int>(mf.u32(p + ".n_dur")) == N_DUR && static_cast<int>(mf.u32(p + ".n_slot")) == N_SLOT,
+    DTT_CHECK(static_cast<int>(mf.u32(p + ".n_don")) == N_DON && static_cast<int>(mf.u32(p + ".n_dr")) == N_DR
+                  && static_cast<int>(mf.u32(p + ".n_ins_p")) == N_INS_P
+                  && static_cast<int>(mf.u32(p + ".n_ins_t")) == N_INS_T
+                  && static_cast<int>(mf.u32(p + ".n_dur")) == N_DUR
+                  && static_cast<int>(mf.u32(p + ".n_slot")) == N_SLOT,
               "the repairer's output layout differs from this build");
     mRopeW = mf.hostF32(p + ".rope_w");
     DTT_CHECK(static_cast<int>(mRopeW.size()) * 2 == mUsed && mRopeW.size() == 14, "rope table");
@@ -263,8 +270,8 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
 }
 
 // ----------------------------------------------------------------------------------------------- the graph
-ggml_tensor* RepairerNet::block(ggml_context* ctx, ggml_tensor* x, int i, ggml_tensor* C3, ggml_tensor* S3, ggml_tensor* mask,
-                                int Np)
+ggml_tensor* RepairerNet::block(
+    ggml_context* ctx, ggml_tensor* x, int i, ggml_tensor* C3, ggml_tensor* S3, ggml_tensor* mask, int Np)
 {
     const W::Blk& w = mW->blk[i];
     const int64_t D = mD, H = mHeads, hd = mHd;
@@ -297,7 +304,7 @@ ggml_tensor* RepairerNet::block(ggml_context* ctx, ggml_tensor* x, int i, ggml_t
     x = ggml_add(ctx, x, linear(ctx, w.o, nullptr, att));
     // SwiGLU feed-forward (n2's weight folded into w1)
     ggml_tensor* g = linear(ctx, w.w1, nullptr, ggml_rms_norm(ctx, x, RMS_EPS)); // [2F, Np]
-    g = ggml_swiglu(ctx, g);                                                     // silu(first half) * second half
+    g = ggml_swiglu(ctx, g); // silu(first half) * second half
     return ggml_add(ctx, x, linear(ctx, w.w2, nullptr, g));
 }
 
@@ -324,7 +331,8 @@ void RepairerNet::build(int Np)
         }
     };
     // NoteEmbed: (embeddings + cont MLP) + evidence MLP, RMSNorm
-    ggml_tensor* x = ggml_add(ctx, G->emb, linear(ctx, w.cont2_w, w.cont2_b, ggml_silu(ctx, linear(ctx, w.cont0_w, w.cont0_b, G->cf))));
+    ggml_tensor* x = ggml_add(
+        ctx, G->emb, linear(ctx, w.cont2_w, w.cont2_b, ggml_silu(ctx, linear(ctx, w.cont0_w, w.cont0_b, G->cf))));
     x = ggml_add(ctx, x, linear(ctx, w.evm2_w, w.evm2_b, ggml_silu(ctx, linear(ctx, w.evm0_w, w.evm0_b, G->ev))));
     x = ggml_mul(ctx, ggml_rms_norm(ctx, x, RMS_EPS), w.emb_norm);
     mark(x, "emb");
@@ -346,7 +354,12 @@ void RepairerNet::build(int Np)
     mG = std::move(G);
 }
 
-void RepairerNet::run(int n, const int* pitch, const int* vel, const float* on, const float* dur, const float* ev,
+void RepairerNet::run(int n,
+                      const int* pitch,
+                      const int* vel,
+                      const float* on,
+                      const float* dur,
+                      const float* ev,
                       std::vector<float>& out)
 {
     DTT_CHECK(n >= 1, "empty window");
@@ -365,7 +378,11 @@ void RepairerNet::run(int n, const int* pitch, const int* vel, const float* on, 
     mInMask.assign(static_cast<size_t>(Np) * Qc, 0.0f);
     for (int i = 0; i < n; i++) {
         // inst(0) + pitch(p) + vel(v // 8), summed in that order
-        DTT_CHECK(pitch[i] >= 0 && pitch[i] < 128 && vel[i] >= 0 && vel[i] < 128, "note %d: pitch %d vel %d", i, pitch[i], vel[i]);
+        DTT_CHECK(pitch[i] >= 0 && pitch[i] < 128 && vel[i] >= 0 && vel[i] < 128,
+                  "note %d: pitch %d vel %d",
+                  i,
+                  pitch[i],
+                  vel[i]);
         const float* ei = mEmbInst.data();
         const float* ep = mEmbPitch.data() + static_cast<size_t>(pitch[i]) * D;
         const float* evl = mEmbVel.data() + static_cast<size_t>(vel[i] / 8) * D;
@@ -410,7 +427,7 @@ void RepairerNet::run(int n, const int* pitch, const int* vel, const float* on, 
 void RepairerNet::debug(const std::string& name, std::vector<float>& out) const
 {
     DTT_CHECK(mG, "no graph");
-    for (const auto& [nm, t] : mG->dbg) {
+    for (const auto& [nm, t]: mG->dbg) {
         if (nm == name) {
             std::vector<float> all;
             readTensor(t, all);

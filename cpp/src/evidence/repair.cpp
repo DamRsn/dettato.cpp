@@ -48,38 +48,35 @@ namespace
 
 // sleef src/libm/sleefsimdsp.c xexpf with vmla = fused multiply-add (helperavx2.h); constants cast from the same literals.
 // FMA(x, y, z) must be a correctly rounded fused multiply-add: a hardware instruction or std::fma give identical results.
-#define DTT_SLEEF_EXPF_BODY(FMA)                                                                                              \
-    const int q = static_cast<int>(                                                                                          \
-        std::nearbyint(d * static_cast<float>(1.442695040888963407359924681001892137426645954152985934135449406931)));       \
-    float s = FMA(static_cast<float>(q), -0.693145751953125f, d);                                                            \
-    s = FMA(static_cast<float>(q), -1.428606765330187045e-06f, s);                                                           \
-    float u = static_cast<float>(0.000198527617612853646278381);                                                             \
-    u = FMA(u, s, static_cast<float>(0.00139304355252534151077271));                                                         \
-    u = FMA(u, s, static_cast<float>(0.00833336077630519866943359));                                                         \
-    u = FMA(u, s, static_cast<float>(0.0416664853692054748535156));                                                          \
-    u = FMA(u, s, static_cast<float>(0.166666671633720397949219));                                                           \
-    u = FMA(u, s, 0.5f);                                                                                                     \
-    const float s2 = s * s;                                                                                                  \
-    u = 1.0f + FMA(s2, u, s);                                                                                                \
-    uint32_t b1 = static_cast<uint32_t>((q >> 1) + 0x7f) << 23, b2 = static_cast<uint32_t>(q - (q >> 1) + 0x7f) << 23;       \
-    float p1, p2;                                                                                                            \
-    std::memcpy(&p1, &b1, 4);                                                                                                \
-    std::memcpy(&p2, &b2, 4);                                                                                                \
-    u = u * p1 * p2;                                                                                                         \
-    if (d < -104.0f) {                                                                                                       \
-        u = 0.0f;                                                                                                            \
-    }                                                                                                                        \
-    if (100.0f < d) {                                                                                                        \
-        u = std::numeric_limits<float>::infinity();                                                                          \
-    }                                                                                                                        \
+#define DTT_SLEEF_EXPF_BODY(FMA)                                                                                       \
+    const int q = static_cast<int>(                                                                                    \
+        std::nearbyint(d * static_cast<float>(1.442695040888963407359924681001892137426645954152985934135449406931))); \
+    float s = FMA(static_cast<float>(q), -0.693145751953125f, d);                                                      \
+    s = FMA(static_cast<float>(q), -1.428606765330187045e-06f, s);                                                     \
+    float u = static_cast<float>(0.000198527617612853646278381);                                                       \
+    u = FMA(u, s, static_cast<float>(0.00139304355252534151077271));                                                   \
+    u = FMA(u, s, static_cast<float>(0.00833336077630519866943359));                                                   \
+    u = FMA(u, s, static_cast<float>(0.0416664853692054748535156));                                                    \
+    u = FMA(u, s, static_cast<float>(0.166666671633720397949219));                                                     \
+    u = FMA(u, s, 0.5f);                                                                                               \
+    const float s2 = s * s;                                                                                            \
+    u = 1.0f + FMA(s2, u, s);                                                                                          \
+    uint32_t b1 = static_cast<uint32_t>((q >> 1) + 0x7f) << 23, b2 = static_cast<uint32_t>(q - (q >> 1) + 0x7f) << 23; \
+    float p1, p2;                                                                                                      \
+    std::memcpy(&p1, &b1, 4);                                                                                          \
+    std::memcpy(&p2, &b2, 4);                                                                                          \
+    u = u * p1 * p2;                                                                                                   \
+    if (d < -104.0f) {                                                                                                 \
+        u = 0.0f;                                                                                                      \
+    }                                                                                                                  \
+    if (100.0f < d) {                                                                                                  \
+        u = std::numeric_limits<float>::infinity();                                                                    \
+    }                                                                                                                  \
     return u;
 
 namespace
 {
-    float sleefExpSoft(float d)
-    {
-        DTT_SLEEF_EXPF_BODY(std::fma)
-    }
+    float sleefExpSoft(float d) {DTT_SLEEF_EXPF_BODY(std::fma)}
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__FMA__)
 #define DTT_FMA_DISPATCH 1
     // the library is built for baseline x86-64, where std::fma is a slow libm call (~50 M of them per song): a hardware
@@ -160,7 +157,12 @@ int boxArgmax(const float* p, int n, int h)
     return best;
 }
 
-void candidates(const float* logits, int n, const int* pitch, const float* on, const float* dur, const RepairerNet& net,
+void candidates(const float* logits,
+                int n,
+                const int* pitch,
+                const float* on,
+                const float* dur,
+                const RepairerNet& net,
                 std::vector<Cand>& out)
 {
     const std::vector<float>&dur_cent = net.durCent(), &dur_W = net.durW(), &dr_exp = net.drExp();
@@ -171,12 +173,13 @@ void candidates(const float* logits, int n, const int* pitch, const float* on, c
     constexpr float DON_STEP = 0.005f, DON_MAX = 0.5f, INS_T_STEP = 0.01f, INS_T_MIN = -1.0f;
     constexpr int INS_P_MAX = 24;
     const int ND = N::N_DUR;
-    out.assign(static_cast<size_t>(n) * (1 + N::N_SLOT), Cand{});
+    out.assign(static_cast<size_t>(n) * (1 + N::N_SLOT), Cand {});
     std::vector<float> p(N::N_INS_T), wd(ND);
     std::vector<std::vector<int>> wcols(ND);
     for (int a = 0; a < ND; a++) {
         for (int j = 0; j < ND; j++) {
-            DTT_CHECK(dur_W[static_cast<size_t>(a) * ND + j] == 0.0f || dur_W[static_cast<size_t>(a) * ND + j] == 1.0f, "dur_W not 0/1");
+            DTT_CHECK(dur_W[static_cast<size_t>(a) * ND + j] == 0.0f || dur_W[static_cast<size_t>(a) * ND + j] == 1.0f,
+                      "dur_W not 0/1");
             if (dur_W[static_cast<size_t>(a) * ND + j] != 0.0f) {
                 wcols[j].push_back(a);
             }
@@ -203,7 +206,7 @@ void candidates(const float* logits, int n, const int* pitch, const float* on, c
             softmaxRow(ins + 1 + N::N_INS_P + N::N_INS_T, ND, p.data());
             for (int j = 0; j < ND; j++) {
                 float acc = 0.0f;
-                for (int a : wcols[j]) { // the rows with W[a][j] = 1, ascending: p[a] * 1 added in sgemm's order
+                for (int a: wcols[j]) { // the rows with W[a][j] = 1, ascending: p[a] * 1 added in sgemm's order
                     acc += p[a];
                 }
                 wd[j] = acc;
@@ -223,16 +226,16 @@ std::vector<WindowSpan> windowSpans(const std::vector<InNote>& k, int max_win)
         return w;
     }
     double end = k[0].off;
-    for (const InNote& x : k) {
+    for (const InNote& x: k) {
         end = std::max(end, static_cast<double>(x.off));
     }
     // np.arange(0, end + L_WIN, L_WIN)
     const long nw = static_cast<long>(std::ceil((end + 8.0) / 8.0));
     auto lower = [&](double t) {
-        return static_cast<int>(std::lower_bound(k.begin(), k.end(), t, [](const InNote& a, double v) {
-                                    return static_cast<double>(a.on) < v;
-                                }) -
-                                k.begin());
+        return static_cast<int>(
+            std::lower_bound(
+                k.begin(), k.end(), t, [](const InNote& a, double v) { return static_cast<double>(a.on) < v; })
+            - k.begin());
     };
     for (long i = 0; i < nw; i++) {
         const double t0 = static_cast<double>(i) * 8.0;
@@ -245,7 +248,12 @@ std::vector<WindowSpan> windowSpans(const std::vector<InNote>& k, int max_win)
     return w;
 }
 
-Edits::Edits(size_t n) : pk(n, std::nan("")), on_r(n, std::nan("")), off_r(n, std::nan("")) {}
+Edits::Edits(size_t n)
+    : pk(n, std::nan(""))
+    , on_r(n, std::nan(""))
+    , off_r(n, std::nan(""))
+{
+}
 
 void addEdits(const WindowSpan& w, const std::vector<Cand>& c, Edits& e)
 {
@@ -261,7 +269,9 @@ void addEdits(const WindowSpan& w, const std::vector<Cand>& c, Edits& e)
     for (size_t i = m; i < c.size(); i++) {
         const Cand& x = c[i];
         if (x.kind != 0 && x.on >= 0.0f && x.on < L_WIN) {
-            e.ins.push_back({static_cast<double>(x.on) + w.t0, static_cast<double>(x.off) + w.t0, static_cast<double>(x.pitch),
+            e.ins.push_back({static_cast<double>(x.on) + w.t0,
+                             static_cast<double>(x.off) + w.t0,
+                             static_cast<double>(x.pitch),
                              static_cast<double>(x.score)});
         }
     }
@@ -321,7 +331,8 @@ namespace
     }
 } // namespace
 
-std::vector<RepairedNote> applyEdits(const std::vector<InNote>& k, const Edits& e, double keep_th, double insert_th, RepairInfo* info)
+std::vector<RepairedNote>
+    applyEdits(const std::vector<InNote>& k, const Edits& e, double keep_th, double insert_th, RepairInfo* info)
 {
     std::vector<Row> c;
     for (size_t j = 0; j < k.size(); j++) {
@@ -332,7 +343,7 @@ std::vector<RepairedNote> applyEdits(const std::vector<InNote>& k, const Edits& 
             c.push_back({x.pitch, e.on_r[j], e.off_r[j], static_cast<float>(e.pk[j]), 0});
         }
     }
-    for (const auto& r : e.ins) {
+    for (const auto& r: e.ins) {
         if (r[3] >= insert_th) {
             c.push_back({static_cast<int>(r[2]), r[0], r[1], static_cast<float>(r[3]), 1});
         }
@@ -353,17 +364,17 @@ std::vector<RepairedNote> applyEdits(const std::vector<InNote>& k, const Edits& 
         sel.resize(c.size());
         std::iota(sel.begin(), sel.end(), 0);
     } else {
-        for (auto& [pch, v] : kp) {
+        for (auto& [pch, v]: kp) {
             std::sort(v.begin(), v.end());
         }
         std::vector<int> ins_ok;
-        for (int q : ins_i) {
+        for (int q: ins_i) {
             bool ok = true;
             const auto it = kp.find(c[q].pitch);
             if (it != kp.end()) {
                 const auto& v = it->second;
                 const long i = std::lower_bound(v.begin(), v.end(), c[q].on) - v.begin();
-                for (long r : {i - 1, i}) {
+                for (long r: {i - 1, i}) {
                     if (r >= 0 && r < static_cast<long>(v.size()) && std::abs(v[r] - c[q].on) < DEDUP_S) {
                         ok = false;
                     }
@@ -378,20 +389,21 @@ std::vector<RepairedNote> applyEdits(const std::vector<InNote>& k, const Edits& 
                 sel.push_back(static_cast<int>(q));
             }
         }
-        for (int j : dedupIdx(c, ins_ok)) {
+        for (int j: dedupIdx(c, ins_ok)) {
             sel.push_back(ins_ok[j]);
         }
         std::sort(sel.begin(), sel.end());
     }
     std::vector<RepairedNote> out;
     out.reserve(sel.size());
-    for (int q : sel) {
+    for (int q: sel) {
         const Row& r = c[q];
         out.push_back({pyRound4(r.on), pyRound4(std::max(r.off, r.on + 0.01)), r.pitch, r.kind == 1, r.score});
     }
     if (info != nullptr) {
         info->transcribed = static_cast<int>(k.size());
-        info->inserted = static_cast<int>(std::count_if(out.begin(), out.end(), [](const RepairedNote& x) { return x.inserted; }));
+        info->inserted =
+            static_cast<int>(std::count_if(out.begin(), out.end(), [](const RepairedNote& x) { return x.inserted; }));
         info->kept = static_cast<int>(out.size()) - info->inserted;
         info->dropped = info->transcribed - info->kept;
     }

@@ -32,11 +32,11 @@ struct DrumTiming {
 /** DrumTranscriber.probabilities: all maps at 50 fps, row-major (frame, key). */
 struct DrumProbs {
     double router = 0;
-    int N = 0;                          // frames of every map
-    int K = 0, KT = 0;                  // drum keys (61), timpani keys (13)
-    std::vector<float> kit, kit_vel;    // (N, K); empty when the drum-kit model was skipped
+    int N = 0; // frames of every map
+    int K = 0, KT = 0; // drum keys (61), timpani keys (13)
+    std::vector<float> kit, kit_vel; // (N, K); empty when the drum-kit model was skipped
     std::vector<float> drum, timpani, vel; // (N, K), (N, KT), (N, K): the experts' average
-    std::vector<double> routers;        // each expert's sigmoid(router logit)
+    std::vector<double> routers; // each expert's sigmoid(router logit)
 };
 
 /**
@@ -78,19 +78,49 @@ public:
 
 private:
     class Exec;
-    std::vector<float> embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b, DrumTaps* taps,
-                                  const std::string& p, DrumTiming* tm) const;
-    std::vector<float> embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path, DrumTaps* taps,
-                             const std::string& p, DrumTiming* tm) const;
+    std::vector<float> embedChunk(Exec& ex,
+                                  const Net& w,
+                                  const float* feats,
+                                  int stride,
+                                  int a,
+                                  int b,
+                                  DrumTaps* taps,
+                                  const std::string& p,
+                                  DrumTiming* tm) const;
+    std::vector<float> embed(Exec& ex,
+                             const Net& w,
+                             const float* feats,
+                             int stride,
+                             int T,
+                             bool long_path,
+                             DrumTaps* taps,
+                             const std::string& p,
+                             DrumTiming* tm) const;
     /** trunk + heads: h (N, W), z (N, K), v (N, K). */
-    void trunk(Exec& ex, const Net& w, const std::vector<float>& c, int N, std::vector<float>& h, std::vector<float>& z,
-               std::vector<float>& v, DrumTaps* taps, const std::string& p, DrumTiming* tm) const;
+    void trunk(Exec& ex,
+               const Net& w,
+               const std::vector<float>& c,
+               int N,
+               std::vector<float>& h,
+               std::vector<float>& z,
+               std::vector<float>& v,
+               DrumTaps* taps,
+               const std::string& p,
+               DrumTiming* tm) const;
     ggml_tensor* cqConv(struct ggml_context* ctx, const Expert& w, int i, struct ggml_tensor* x) const;
     ggml_tensor* cqProj(struct ggml_context* ctx, const Expert& w, struct ggml_tensor* z3) const;
     std::vector<float> cqChunked(Exec& ex, const Expert& w, const float* cqin, int T) const;
     /** One expert: (logits) drum (N, K), timpani (N, KT), velocity (N, K), base (N, K); returns the router logit. */
-    float expert(Exec& ex, const Expert& w, const float* feats, int T, std::vector<float>& base, std::vector<float>& drum,
-                 std::vector<float>& timp, std::vector<float>& vel, DrumTaps* taps, const std::string& p,
+    float expert(Exec& ex,
+                 const Expert& w,
+                 const float* feats,
+                 int T,
+                 std::vector<float>& base,
+                 std::vector<float>& drum,
+                 std::vector<float>& timp,
+                 std::vector<float>& vel,
+                 DrumTaps* taps,
+                 const std::string& p,
                  DrumTiming* tm) const;
 
     const Backend& mBe;

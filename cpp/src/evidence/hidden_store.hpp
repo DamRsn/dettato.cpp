@@ -12,8 +12,8 @@ namespace dtt::ev
 
 /** The transcriber's decode thresholds (tr.th.*), which bound where decoded notes can start and end. */
 struct DecodeThresholds {
-    float on_th = 0.25f;  // voice 1 onset threshold
-    float v2_th = -1.0f;  // voice 2 onset threshold (< 0: voice 2 is not decoded)
+    float on_th = 0.25f; // voice 1 onset threshold
+    float v2_th = -1.0f; // voice 2 onset threshold (< 0: voice 2 is not decoded)
     float fr_th = 0.4f;
     float off_th = 0.3f;
 };
@@ -99,19 +99,19 @@ public:
     struct Stats {
         size_t ring_frames = 0; // peak ring capacity (frames) for the accumulation
         size_t ring_bytes = 0;
-        size_t n_hidden = 0;    // kept H vectors
-        size_t n_prefix = 0;    // kept cs vectors
+        size_t n_hidden = 0; // kept H vectors
+        size_t n_prefix = 0; // kept cs vectors
         size_t store_bytes = 0; // the kept vectors + their indices
-        size_t sums_bytes = 0;  // the per-lane float64 running sums and the per-frame flags
-        double accum_s = 0;     // time spent in window()
-        double final_s = 0;     // time spent in framesFinal()
+        size_t sums_bytes = 0; // the per-lane float64 running sums and the per-frame flags
+        double accum_s = 0; // time spent in window()
+        double final_s = 0; // time spent in framesFinal()
     };
     Stats stats() const;
 
 private:
     struct Lane {
-        std::vector<int> h_t, p_t;          // frames, ascending
-        std::vector<uint32_t> h_i, p_i;     // entries in the pool
+        std::vector<int> h_t, p_t; // frames, ascending
+        std::vector<uint32_t> h_i, p_i; // entries in the pool
     };
     void ensureRing(int upto);
     float* slot(int t) { return mRing.data() + static_cast<size_t>(t % mR) * mL * mC; }
@@ -135,13 +135,13 @@ private:
     // per frame and lane, for voice 1 / 2: onset peak, offset peak, on >= th or fr >= fr_th, fr < fr_th
     std::vector<uint8_t> mFlags;
     int mFlagged = 0;
-    std::vector<double> mSum;   // (L, C) running sums
+    std::vector<double> mSum; // (L, C) running sums
     std::vector<char> mPrevLast; // per lane: candLast(t - 1) of the frame being processed
     std::vector<Lane> mLanes;
     std::vector<std::unique_ptr<float[]>> mPool;
     size_t mPoolUsed = 0;
-    std::vector<float> mH;      // one normalised frame (L, C)
-    std::vector<float> mCs;     // one cs vector
+    std::vector<float> mH; // one normalised frame (L, C)
+    std::vector<float> mCs; // one cs vector
     bool mDone = false;
     double mAccumS = 0, mFinalS = 0;
 };

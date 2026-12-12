@@ -132,6 +132,16 @@ that muscriptor.cpp uses, so NeuralNote can build both on one ggml.
 | [TESTING.md](docs/TESTING.md) | the tests and the parity tools |
 | [IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | how the models map onto ggml |
 
+## Contributing
+
+- Format C++ with the repo's `.clang-format`, which is NeuralNote's:
+
+  ```bash
+  git ls-files 'cpp/*.cpp' 'cpp/*.hpp' | xargs clang-format -i
+  ```
+
+- `cpp/third_party/` is vendored: don't modify or reformat it (`.clang-format-ignore` keeps clang-format out of it).
+
 ## License
 
 Apache-2.0, the same as dettato's code and weights. It includes pocketfft (BSD-3-Clause) and fetches ggml (MIT) and Catch2

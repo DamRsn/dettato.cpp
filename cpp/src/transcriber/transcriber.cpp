@@ -16,7 +16,8 @@ namespace dtt
 {
 
 Transcriber::Transcriber(const ModelFile& mf, const Backend& be, int batch, LaneNet::Taps taps)
-    : mHcqt(mf, "tr"), mTaps(taps)
+    : mHcqt(mf, "tr")
+    , mTaps(taps)
 {
     mHop = 0.01 * 2; // model.hop_out = 0.01 * t_stride, bit for bit
     const int frames10 = static_cast<int>(std::lround(WIN_S * SR)) / Hcqt::HOP;
@@ -67,7 +68,11 @@ void Transcriber::windowHcqt(const float* x, float* out) const
     mHcqt.compute(x, static_cast<size_t>(std::lround(WIN_S * SR)), out);
 }
 
-Maps Transcriber::run(const float* audio, size_t n, double hop_frac, TapSink* sink, unsigned tap_mask,
+Maps Transcriber::run(const float* audio,
+                      size_t n,
+                      double hop_frac,
+                      TapSink* sink,
+                      unsigned tap_mask,
                       const std::function<bool(float)>& progress)
 {
     RunOptions o;
@@ -93,7 +98,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     Maps maps;
     maps.T = lo.T;
     maps.L = L;
-    for (auto& m : maps.m) {
+    for (auto& m: maps.m) {
         m.assign(static_cast<size_t>(lo.T) * L, 0.0f);
     }
     std::vector<float> wsum(lo.T, 0.0f);
@@ -103,7 +108,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
         DTT_CHECK(o.sub_step > 0, "sub_maps needs sub_step");
         o.sub_maps->T = lo.T;
         o.sub_maps->L = L;
-        for (auto& m : o.sub_maps->m) {
+        for (auto& m: o.sub_maps->m) {
             m.assign(static_cast<size_t>(lo.T) * L, 0.0f);
         }
         sub_wsum.assign(lo.T, 0.0f);
@@ -125,7 +130,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     auto normalise = [&](int t0, int t1) {
         for (int t = t0; t < t1; t++) {
             const float ws = std::max(wsum[t], 1e-6f);
-            for (auto& m : maps.m) {
+            for (auto& m: maps.m) {
                 for (int l = 0; l < L; l++) {
                     m[static_cast<size_t>(t) * L + l] /= ws;
                 }
@@ -139,7 +144,8 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     // after consume(k-1) has finished. The batch index is passed by value, never stored.
     struct Outputs {
         std::vector<float> logits, hidden, stem;
-        std::vector<ggml_fp16_t> hidden16, stem16; // when the taps come back as f16 (converted in consume, off the critical path)
+        std::vector<ggml_fp16_t> hidden16,
+            stem16; // when the taps come back as f16 (converted in consume, off the critical path)
     };
     const bool f16 = mNet->tapsF16();
     std::vector<float> xins[2];
@@ -165,7 +171,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
                 mHcqt.compute(xw.data(), W, xin.data() + win_in * k);
             });
         }
-        for (auto& t : pool) {
+        for (auto& t: pool) {
             t.join();
         }
     };
@@ -200,7 +206,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
             }
             if (sink != nullptr) {
                 const size_t per = static_cast<size_t>(C) * L * Fw;
-                for (int tap : {TapSink::HIDDEN, TapSink::STEM}) {
+                for (int tap: {TapSink::HIDDEN, TapSink::STEM}) {
                     if (!(tap == TapSink::HIDDEN ? want_h : want_s)) {
                         continue;
                     }
@@ -229,7 +235,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
 
     std::future<void> prep, cons;
     auto drain = [&] {
-        for (std::future<void>* f : {&prep, &cons}) {
+        for (std::future<void>* f: {&prep, &cons}) {
             if (f->valid()) {
                 try {
                     f->get();
@@ -279,7 +285,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     if (o.sub_maps != nullptr) {
         for (int t = 0; t < lo.T; t++) {
             const float ws = std::max(sub_wsum[t], 1e-6f);
-            for (auto& m : o.sub_maps->m) {
+            for (auto& m: o.sub_maps->m) {
                 for (int l = 0; l < L; l++) {
                     m[static_cast<size_t>(t) * L + l] /= ws;
                 }
@@ -297,14 +303,15 @@ std::vector<TranscribedNote> Transcriber::notes(const Maps& maps) const
         Head on, fr, off;
         float th;
     };
-    for (const Voice v : {Voice{1, ONSET, FRAME, OFFSET, mParams.on_th}, Voice{2, ONSET2, FRAME2, OFFSET2, mV2Th}}) {
+    for (const Voice v: {Voice {1, ONSET, FRAME, OFFSET, mParams.on_th}, Voice {2, ONSET2, FRAME2, OFFSET2, mV2Th}}) {
         if (v.th < 0.0f) {
             continue;
         }
         DecodeParams p = mParams;
         p.on_th = v.th;
-        for (const DecodedNote& d : decodeVoice(maps[v.on], maps[v.fr], maps[v.off], maps.T, maps.L, mHop, p)) {
-            const int t = static_cast<int>(std::min(std::max(std::nearbyint(d.onset / mHop), 0.0), static_cast<double>(maps.T - 1)));
+        for (const DecodedNote& d: decodeVoice(maps[v.on], maps[v.fr], maps[v.off], maps.T, maps.L, mHop, p)) {
+            const int t = static_cast<int>(
+                std::min(std::max(std::nearbyint(d.onset / mHop), 0.0), static_cast<double>(maps.T - 1)));
             rows.push_back({d.onset, d.offset, d.pitch, maps.at(v.on, t, d.pitch - 21), v.slot});
         }
     }

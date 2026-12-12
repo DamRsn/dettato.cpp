@@ -68,7 +68,14 @@ namespace
     }
 
     DTT_MULTIVERSION
-    void gruSteps(int H, const float* wt, const float* bh, int dir, const float* gi, int gi_stride, int N, float* out,
+    void gruSteps(int H,
+                  const float* wt,
+                  const float* bh,
+                  int dir,
+                  const float* gi,
+                  int gi_stride,
+                  int N,
+                  float* out,
                   int out_stride)
     {
         const int G = 3 * H;
@@ -139,8 +146,17 @@ DrumBandGru::DrumBandGru(const ModelFile& mf, const std::string& p)
 namespace
 {
     DTT_MULTIVERSION
-    void bandFrames(int m, int F, int W, const std::vector<float>* wt, const std::vector<float>* bn, const float* projT,
-                    const float* projB, const float* gi, int n0, int n1, float* out)
+    void bandFrames(int m,
+                    int F,
+                    int W,
+                    const std::vector<float>* wt,
+                    const std::vector<float>* bn,
+                    const float* projT,
+                    const float* projB,
+                    const float* gi,
+                    int n0,
+                    int n1,
+                    float* out)
     {
         const int G = 3 * m;
         std::vector<float> h(m), acc(G), r(m), z(m), nn(m), feat(4 * m), y(W);
@@ -213,10 +229,12 @@ void DrumBandGru::run(const float* gi, int N, int F, float* out, int threads) co
     for (int i = 0; i < threads; i++) {
         const int a = i * chunk, b = std::min(N, a + chunk);
         if (a < b) {
-            pool.emplace_back([this, gi, F, a, b, out] { bandFrames(mM, F, mW, mWt, mBn, mProjT.data(), mProjB.data(), gi, a, b, out); });
+            pool.emplace_back([this, gi, F, a, b, out] {
+                bandFrames(mM, F, mW, mWt, mBn, mProjT.data(), mProjB.data(), gi, a, b, out);
+            });
         }
     }
-    for (auto& t : pool) {
+    for (auto& t: pool) {
         t.join();
     }
 }

@@ -50,7 +50,7 @@ std::vector<float> mapEvidence(const Maps& maps, const std::vector<NoteSpan>& sp
         for (int j = 0; j < 8; j++) {
             f[k++] = maps.at(fr, c(A + (j * span) / 8), L);
         }
-        for (int d : {1, 3, 6, 12}) {
+        for (int d: {1, 3, 6, 12}) {
             f[k++] = maps.at(fr, c(B - 1 + d), L);
         }
         float mx = 0.0f;
@@ -89,7 +89,7 @@ std::vector<float> mapEvidence(const Maps& maps, const std::vector<NoteSpan>& sp
         }
         f[k++] = static_cast<float>(static_cast<double>(s) / 4.0);
         f[k++] = S == 2 ? 1.0f : 0.0f;
-        for (int dl : {-1, 1, -12, 12, 19, 24}) {
+        for (int dl: {-1, 1, -12, 12, 19, 24}) {
             const int l2 = L + dl;
             const bool ok = l2 >= 0 && l2 < N_KEYS;
             const int lc = std::clamp(l2, 0, N_KEYS - 1);
@@ -258,8 +258,9 @@ Gathered gatherHidden(const HiddenStore& hs, const std::vector<NoteSpan>& sp)
     if (N == 0) {
         return g;
     }
-    DTT_CHECK(hs.channels() > 0, "the evidence sink received no hidden state: run the transcriber (built with Taps.hidden) with "
-                                 "tap mask 1 << TapSink::HIDDEN");
+    DTT_CHECK(hs.channels() > 0,
+              "the evidence sink received no hidden state: run the transcriber (built with Taps.hidden) with "
+              "tap mask 1 << TapSink::HIDDEN");
     DTT_CHECK(hs.complete(), "the transcriber pass has not finished (no final framesFinal call)");
     DTT_CHECK(hs.channels() == C_H, "hidden tap has %d channels, the evidence expects %d", hs.channels(), C_H);
     for (size_t i = 0; i < N; i++) {

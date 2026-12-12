@@ -76,7 +76,7 @@ namespace
         ~HeapTrim() { trimHeap(); }
     };
 
-    constexpr double MIN_END_S = 0.03;        // every pitched note lasts at least 30 ms before grouping
+    constexpr double MIN_END_S = 0.03; // every pitched note lasts at least 30 ms before grouping
     constexpr double DRUM_MIN_RATE = 40000.0; // the drum model reads the 7.8-20 kHz band
     // typical share of the run time, for the overall progress
     constexpr float W_TRANSCRIBE = 0.74f, W_REPAIR = 0.02f, W_GROUP = 0.22f, W_DRUMS = 0.02f;
@@ -101,7 +101,7 @@ namespace
 std::vector<Device> availableDevices()
 {
     std::vector<Device> gpus, out;
-    for (size_t i : gpuIndices()) {
+    for (size_t i: gpuIndices()) {
         ggml_backend_dev_t d = ggml_backend_dev_get(i);
         const auto t = ggml_backend_dev_type(d);
         size_t free = 0, total = 0;
@@ -118,12 +118,12 @@ namespace
 {
     void appendTracks(Transcription& out, const std::vector<GroupTrack>& tracks)
     {
-        for (const GroupTrack& t : tracks) {
+        for (const GroupTrack& t: tracks) {
             const int ti = static_cast<int>(out.tracks.size());
             std::string name = t.instrument;
             std::replace(name.begin(), name.end(), '_', ' ');
             out.tracks.push_back({name, t.program, false});
-            for (const auto& n : t.notes) {
+            for (const auto& n: t.notes) {
                 out.notes.push_back({n[0], n[1], static_cast<int>(n[2]), static_cast<int>(n[3]), ti});
             }
         }
@@ -132,7 +132,8 @@ namespace
 
 struct Pipeline::Impl {
     std::unique_ptr<Backend> be;
-    std::unique_ptr<Backend> be_drums; // on a GPU the drum model runs alongside the transcriber, on its own backend instance
+    std::unique_ptr<Backend>
+        be_drums; // on a GPU the drum model runs alongside the transcriber, on its own backend instance
     std::unique_ptr<ModelFile> mf;
     std::unique_ptr<Transcriber> tr;
     std::unique_ptr<EvidenceRepairer> rep;
@@ -150,13 +151,16 @@ struct Pipeline::Impl {
         if (!tr) {
             // windows per network call: every size gives the same notes. The host buffers grow with it (the compute
             // buffer on the CPU, the taps read back from a GPU); 2 is as fast as more on a GPU, 1 is the fastest on the CPU
-            tr = std::make_unique<Transcriber>(*mf, *be, be->isCpu() ? 1 : 2, LaneNet::Taps{true, true, false});
+            tr = std::make_unique<Transcriber>(*mf, *be, be->isCpu() ? 1 : 2, LaneNet::Taps {true, true, false});
         }
         return *tr;
     }
 };
 
-Pipeline::Pipeline(std::unique_ptr<Impl> impl) : mImpl(std::move(impl)) {}
+Pipeline::Pipeline(std::unique_ptr<Impl> impl)
+    : mImpl(std::move(impl))
+{
+}
 Pipeline::Pipeline(Pipeline&&) noexcept = default;
 Pipeline& Pipeline::operator=(Pipeline&&) noexcept = default;
 Pipeline::~Pipeline() = default;
@@ -184,7 +188,8 @@ std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path,
     if (options.device) {
         if (*options.device >= devices.size()) {
             if (options.error_detail) {
-                *options.error_detail = format("device %zu does not exist (%zu devices)", *options.device, devices.size());
+                *options.error_detail =
+                    format("device %zu does not exist (%zu devices)", *options.device, devices.size());
             }
             return std::unexpected(Error::DeviceUnavailable);
         }
@@ -245,18 +250,21 @@ std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path,
         return std::unexpected(r.error());
     }
     std::unique_ptr<Impl> impl = std::move(*r);
-    impl->device = Device{"CPU", "CPU", false, 0};
+    impl->device = Device {"CPU", "CPU", false, 0};
     if (!impl->be->isCpu()) {
         ggml_backend_dev_t d = ggml_backend_get_device(impl->be->get());
         size_t free = 0, total = 0;
         ggml_backend_dev_memory(d, &free, &total);
-        impl->device = Device{ggml_backend_dev_description(d), backendName(ggml_backend_dev_backend_reg(d)),
-                              ggml_backend_dev_type(d) == GGML_BACKEND_DEVICE_TYPE_IGPU, total};
+        impl->device = Device {ggml_backend_dev_description(d),
+                               backendName(ggml_backend_dev_backend_reg(d)),
+                               ggml_backend_dev_type(d) == GGML_BACKEND_DEVICE_TYPE_IGPU,
+                               total};
     }
     return Pipeline(std::move(impl));
 }
 
-std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& o)
+std::expected<Transcription, Error>
+    Pipeline::transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& o)
 {
     Impl& I = *mImpl;
     I.error.clear();
@@ -273,7 +281,7 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
     // drums run on a second thread) and, on the CPU, at every graph node. The calls are serialised and the answer
     // latches. Cleared from the backends on return, whatever it captured.
     std::mutex cancel_mutex;
-    std::atomic<bool> cancelled{false};
+    std::atomic<bool> cancelled {false};
     const std::function<bool()> poll_cancel = [&]() -> bool {
         if (!cancelled.load() && o.should_cancel) {
             const std::lock_guard<std::mutex> lock(cancel_mutex);
@@ -292,7 +300,7 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
                 impl.be_drums->setCancel({});
             }
         }
-    } cancel_scope{I};
+    } cancel_scope {I};
     I.be->setCancel(poll_cancel);
     if (I.be_drums) {
         I.be_drums->setCancel(poll_cancel);
@@ -304,10 +312,22 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
     auto report = [&](Stage s, float f) {
         float base = 0, w = 0;
         switch (s) {
-            case Stage::Transcribing: base = 0; w = W_TRANSCRIBE; break;
-            case Stage::Repairing: base = W_TRANSCRIBE; w = W_REPAIR; break;
-            case Stage::Grouping: base = W_TRANSCRIBE + W_REPAIR; w = W_GROUP; break;
-            case Stage::Drums: base = W_TRANSCRIBE + W_REPAIR + W_GROUP; w = W_DRUMS; break;
+            case Stage::Transcribing:
+                base = 0;
+                w = W_TRANSCRIBE;
+                break;
+            case Stage::Repairing:
+                base = W_TRANSCRIBE;
+                w = W_REPAIR;
+                break;
+            case Stage::Grouping:
+                base = W_TRANSCRIBE + W_REPAIR;
+                w = W_GROUP;
+                break;
+            case Stage::Drums:
+                base = W_TRANSCRIBE + W_REPAIR + W_GROUP;
+                w = W_DRUMS;
+                break;
         }
         if (o.on_progress) {
             o.on_progress({s, f, base + w * f});
@@ -320,7 +340,8 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
     auto lap = [&](const char* what) {
         if (timing) {
             const auto now = std::chrono::steady_clock::now();
-            std::fprintf(stderr, "  [dettato] %-28s %7.2f s\n", what, std::chrono::duration<double>(now - t_last).count());
+            std::fprintf(
+                stderr, "  [dettato] %-28s %7.2f s\n", what, std::chrono::duration<double>(now - t_last).count());
             t_last = now;
         }
     };
@@ -404,20 +425,23 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
         }
         std::vector<std::array<double, 3>> notes3;
         notes3.reserve(repaired.size());
-        for (const auto& r : repaired) {
+        for (const auto& r: repaired) {
             notes3.push_back({r.onset, std::max(r.offset, r.onset + MIN_END_S), static_cast<double>(r.pitch)});
         }
         std::vector<GroupTrack> tracks;
         if (!notes3.empty()) {
             // the grouper's two halves take about the same time: its features (recomputing the windows the store lacks)
             // and its network + decode
-            const GroupFeatures f = I.gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, tr,
-                                                            [&](float g) { return report(Stage::Grouping, 0.5f * g); });
+            const GroupFeatures f =
+                I.gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, tr, [&](float g) {
+                    return report(Stage::Grouping, 0.5f * g);
+                });
             gr_sink.reset();
             I.tr.reset(); // its last use
-            trimHeap();   // and the buffers of the pass
+            trimHeap(); // and the buffers of the pass
             lap("grouper features (store)");
-            const GroupPredictions P = I.gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
+            const GroupPredictions P =
+                I.gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
             tracks = I.gr->tracks(f, P, rt.r);
             I.gr->release();
             lap("grouper network + decode");
@@ -433,7 +457,8 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
             }
             const DrumResult dres = drums_async.valid() ? drums_async.get() : run_drums();
             if (timing) {
-                std::fprintf(stderr, "  [dettato] (drums ran %.2f s%s)\n", dres.seconds, I.be_drums ? ", in parallel" : "");
+                std::fprintf(
+                    stderr, "  [dettato] (drums ran %.2f s%s)\n", dres.seconds, I.be_drums ? ", in parallel" : "");
             }
             lap(I.be_drums ? "drums (waiting for)" : "drums");
             const auto& hits = dres.hits;
@@ -441,7 +466,7 @@ std::expected<Transcription, Error> Pipeline::transcribe(std::span<const float> 
             if (!hits.empty()) {
                 const int ti = static_cast<int>(out.tracks.size());
                 out.tracks.push_back({"drums", 0, true});
-                for (const auto& h : hits) {
+                for (const auto& h: hits) {
                     const int vel = std::clamp(static_cast<int>(std::lround(h.velocity * 127.0)), 1, 127);
                     out.notes.push_back({h.onset, h.offset, h.pitch, vel, ti});
                 }

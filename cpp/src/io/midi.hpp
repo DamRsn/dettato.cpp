@@ -7,7 +7,7 @@ namespace dtt
 {
 
 struct MidiNote {
-    double onset;  // s
+    double onset; // s
     double offset; // s
     int pitch;
     int velocity; // 1..127

@@ -39,9 +39,9 @@ namespace
     constexpr int SR = 16000;
     constexpr int PITCH_LO = 21;
     constexpr int SPAN_CAP = 50, STEM_SPAN = 10; // frames averaged for tap 1 (the note, <= 1 s) and tap 2 (the attack)
-    constexpr double SLOT_TOL = 0.1;             // s: an input note takes the voice slot of the nearest same-pitch note
-    constexpr double DEDUP = 0.03;               // s: same-pitch notes this close inside one track are one note
-    constexpr double PAD0 = 0.5, PAD1 = 1.0;     // a window's audio starts PAD0 before it and ends PAD1 after it
+    constexpr double SLOT_TOL = 0.1; // s: an input note takes the voice slot of the nearest same-pitch note
+    constexpr double DEDUP = 0.03; // s: same-pitch notes this close inside one track are one note
+    constexpr double PAD0 = 0.5, PAD1 = 1.0; // a window's audio starts PAD0 before it and ends PAD1 after it
     constexpr int NC = GroupFront::NOTE_COLS;
     constexpr int N_TAPS = 3;
 
@@ -61,7 +61,7 @@ namespace
             }
             return;
         }
-        std::atomic<int> next{0};
+        std::atomic<int> next {0};
         std::exception_ptr err;
         std::mutex mu;
         std::vector<std::thread> pool;
@@ -80,7 +80,7 @@ namespace
                 }
             });
         }
-        for (auto& th : pool) {
+        for (auto& th: pool) {
             th.join();
         }
         if (err) {
@@ -117,10 +117,14 @@ namespace
     {
     public:
         GatherSink(const std::vector<Span>& sp, int C, int T, int L, const std::vector<float>& ws, bool f16)
-            : mSp(sp), mC(C), mL(L), mWs(ws), mF16(f16)
+            : mSp(sp)
+            , mC(C)
+            , mL(L)
+            , mWs(ws)
+            , mF16(f16)
         {
             const size_t n = sp.size();
-            for (const Span& s : sp) {
+            for (const Span& s: sp) {
                 mT0.push_back(s.t0);
             }
             if (!f16) {
@@ -131,7 +135,7 @@ namespace
             mA1.assign(n * C, 0.0f);
             mA2.assign(n * C, 0.0f);
             mNeed.assign(static_cast<size_t>(T) * L, 0);
-            for (const Span& s : sp) {
+            for (const Span& s: sp) {
                 for (int t = s.t0; t < s.lim1; t++) {
                     mNeed[static_cast<size_t>(t) * L + s.lane] |= 1;
                 }
@@ -176,7 +180,8 @@ namespace
                 auto add = [&](int slot, int t_from, int t_to) {
                     double* acc = mAcc.data() + (static_cast<size_t>(i) * N_TAPS + slot) * mC;
                     for (int t = std::max(t_from, a); t < std::min(t_to, b); t++) {
-                        const double coef = static_cast<double>(w[t - a]) / static_cast<double>(std::max(mWs[t], 1e-6f));
+                        const double coef =
+                            static_cast<double>(w[t - a]) / static_cast<double>(std::max(mWs[t], 1e-6f));
                         const float* src = data + (static_cast<size_t>(t - g0) * L + s.lane) * C;
                         for (int c = 0; c < mC; c++) {
                             acc[c] += src[c] * coef;
@@ -203,11 +208,11 @@ namespace
                 // the frames whose covering windows all ran are read, and those need the full sum)
                 const float wsh = roundHalf(std::max(mWs[t], 1e-6f));
                 // the frame's averaged taps (float16 / float16), for the lanes notes read
-                for (auto* bufs : {&mBufH, &mBufS}) {
+                for (auto* bufs: {&mBufH, &mBufS}) {
                     for (int l = 0; l < mL; l++) {
                         auto it = bufs->find(static_cast<int64_t>(t) * mL + l);
                         if (it != bufs->end()) {
-                            for (float& v : it->second) {
+                            for (float& v: it->second) {
                                 v = roundHalf(v / wsh);
                             }
                         }
@@ -240,7 +245,7 @@ namespace
                         }
                     }
                 }
-                for (auto* bufs : {&mBufH, &mBufS}) {
+                for (auto* bufs: {&mBufH, &mBufS}) {
                     for (int l = 0; l < mL; l++) {
                         bufs->erase(static_cast<int64_t>(t) * mL + l);
                     }
@@ -278,14 +283,15 @@ namespace
         const std::vector<float>& mWs;
         bool mF16;
         std::vector<int> mT0;
-        std::vector<double> mAcc;                 // float32 path
-        std::vector<float> mX0, mA1, mA2;         // float16 path: per-note float32 accumulators
-        std::vector<uint8_t> mNeed;               // (T, L): bit 1 = H read, bit 2 = S read
+        std::vector<double> mAcc; // float32 path
+        std::vector<float> mX0, mA1, mA2; // float16 path: per-note float32 accumulators
+        std::vector<uint8_t> mNeed; // (T, L): bit 1 = H read, bit 2 = S read
         std::unordered_map<int64_t, std::vector<float>> mBufH, mBufS; // frames in flight, float16 values
     };
 
     /** core.song_windows: [(t0, note indices)] over onsets `on` (sorted, float32; compared in float64 like numpy). */
-    std::vector<std::pair<double, std::vector<int>>> songWindows(const std::vector<float>& on, double W, double hop, int nmax)
+    std::vector<std::pair<double, std::vector<int>>>
+        songWindows(const std::vector<float>& on, double W, double hop, int nmax)
     {
         std::vector<std::pair<double, std::vector<int>>> out;
         const int n = static_cast<int>(on.size());
@@ -293,8 +299,9 @@ namespace
             return out;
         }
         auto ss = [&](double v) {
-            return static_cast<int>(std::lower_bound(on.begin(), on.end(), v, [](float a, double x) { return static_cast<double>(a) < x; }) -
-                                    on.begin());
+            return static_cast<int>(
+                std::lower_bound(on.begin(), on.end(), v, [](float a, double x) { return static_cast<double>(a) < x; })
+                - on.begin());
         };
         const double end = on[n - 1];
         double t0 = 0.0;
@@ -322,7 +329,8 @@ namespace
     }
 } // namespace
 
-Grouper::Grouper(const ModelFile& mf, const Backend& be) : mBe(be)
+Grouper::Grouper(const ModelFile& mf, const Backend& be)
+    : mBe(be)
 {
     mNet = std::make_unique<NoteNet>(mf, be);
     mFront = std::make_unique<GroupFront>(mf);
@@ -330,15 +338,19 @@ Grouper::Grouper(const ModelFile& mf, const Backend& be) : mBe(be)
     for (std::string s; std::getline(names, s, ',');) {
         mNames.push_back(s);
     }
-    for (int32_t p : mf.i32s("gr.programs")) {
+    for (int32_t p: mf.i32s("gr.programs")) {
         mPrograms.push_back(p);
     }
     const int K = static_cast<int>(mf.u32("gr.n_inst"));
     DTT_CHECK(static_cast<int>(mNames.size()) == K && static_cast<int>(mPrograms.size()) == K && mNet->nInst() == K,
-              "instrument table: %zu names, %zu programs, %d in the metadata, %d logits", mNames.size(), mPrograms.size(), K,
+              "instrument table: %zu names, %zu programs, %d in the metadata, %d logits",
+              mNames.size(),
+              mPrograms.size(),
+              K,
               mNet->nInst());
     const auto cr = mf.hostF32("gr.credit");
-    DTT_CHECK(cr.size() == static_cast<size_t>(K) * K, "CREDIT matrix has %zu values, expected %d x %d", cr.size(), K, K);
+    DTT_CHECK(
+        cr.size() == static_cast<size_t>(K) * K, "CREDIT matrix has %zu values, expected %d x %d", cr.size(), K, K);
     mCredit.assign(cr.begin(), cr.end());
     for (int i = 0; i < K; i++) {
         DTT_CHECK(mCredit[static_cast<size_t>(i) * K + i] == 1.0, "CREDIT diagonal");
@@ -369,7 +381,8 @@ Grouper::Grouper(const ModelFile& mf, const Backend& be) : mBe(be)
     mWindowHop = mf.f32("gr.window_hop");
     mMaxNotes = static_cast<int>(mf.u32("gr.max_notes"));
     const auto taps = mf.i32s("gr.s15_taps");
-    DTT_CHECK(taps.size() == 3 && taps[0] == 0 && taps[1] == 1 && taps[2] == 2, "s15 taps other than (0, 1, 2) are not ported");
+    DTT_CHECK(taps.size() == 3 && taps[0] == 0 && taps[1] == 1 && taps[2] == 2,
+              "s15 taps other than (0, 1, 2) are not ported");
     // windows per network call: any batch gives the same per-note outputs; 4 bounds the GPU compute buffer
     mBatch = 4;
 }
@@ -388,11 +401,11 @@ namespace
     struct NotePlan {
         int N = 0, T = 0, L = 0, C = 0;
         double hop = 0;
-        std::vector<int> o;                  // sorted position -> input index
-        std::vector<double> on, off, pitch;  // sorted, end >= onset + 20 ms
+        std::vector<int> o; // sorted position -> input index
+        std::vector<double> on, off, pitch; // sorted, end >= onset + 20 ms
         std::vector<Span> sp;
         std::vector<int> te;
-        std::vector<float> wsum;             // the hop-0.5 layout's Hann weight sum (float32, window order)
+        std::vector<float> wsum; // the hop-0.5 layout's Hann weight sum (float32, window order)
     };
 
     NotePlan planNotes(const std::vector<std::array<double, 3>>& notes, size_t n, Transcriber& tr)
@@ -425,7 +438,7 @@ namespace
         // the Hann weight sum of every frame, accumulated in float32 in window order (Transcriber.run's wsum)
         g.wsum.assign(g.T, 0.0f);
         const auto w = tr.taper(lo.Fw);
-        for (long s0 : lo.starts) {
+        for (long s0: lo.starts) {
             const int g0 = tr.frameOffset(s0, lo.g_pad);
             for (int t = std::max(0, g0); t < std::min(g.T, g0 + lo.Fw); t++) {
                 g.wsum[t] += w[t - g0];
@@ -435,10 +448,13 @@ namespace
         g.te.resize(N);
         for (int i = 0; i < N; i++) {
             Span& s = g.sp[i];
-            s.lane = static_cast<int>(std::clamp(static_cast<long>(std::nearbyint(g.pitch[i])) - PITCH_LO, 0L, static_cast<long>(g.L - 1)));
-            s.t0 = static_cast<int>(std::clamp(static_cast<long>(std::nearbyint(g.on[i] / g.hop)), 0L, static_cast<long>(g.T - 1)));
-            g.te[i] = static_cast<int>(std::min(std::max(static_cast<long>(std::ceil(g.off[i] / g.hop)), static_cast<long>(s.t0) + 1),
-                                                static_cast<long>(g.T)));
+            s.lane = static_cast<int>(
+                std::clamp(static_cast<long>(std::nearbyint(g.pitch[i])) - PITCH_LO, 0L, static_cast<long>(g.L - 1)));
+            s.t0 = static_cast<int>(
+                std::clamp(static_cast<long>(std::nearbyint(g.on[i] / g.hop)), 0L, static_cast<long>(g.T - 1)));
+            g.te[i] = static_cast<int>(
+                std::min(std::max(static_cast<long>(std::ceil(g.off[i] / g.hop)), static_cast<long>(s.t0) + 1),
+                         static_cast<long>(g.T)));
             s.lim1 = std::min(g.te[i], s.t0 + SPAN_CAP);
             s.lim2 = std::min(g.te[i], s.t0 + STEM_SPAN);
         }
@@ -446,7 +462,10 @@ namespace
     }
 
     /** assign_slots' second half + gather's 12 scalars, from pass 2's maps. */
-    void metaFromMaps(GroupFeatures& out, const NotePlan& g, const std::vector<std::array<double, 3>>& notes, const Maps& maps,
+    void metaFromMaps(GroupFeatures& out,
+                      const NotePlan& g,
+                      const std::vector<std::array<double, 3>>& notes,
+                      const Maps& maps,
                       const Transcriber& tr)
     {
         const int N = g.N, T = g.T, L = g.L;
@@ -458,7 +477,7 @@ namespace
         for (int i = 0; i < N; i++) {
             byPitch[notes[i][2]].push_back(i);
         }
-        for (auto& [p, a] : byPitch) {
+        for (auto& [p, a]: byPitch) {
             std::vector<int> b;
             for (int j = 0; j < static_cast<int>(tn.size()); j++) {
                 if (static_cast<double>(tn[j].pitch) == p) {
@@ -468,10 +487,10 @@ namespace
             if (b.empty()) {
                 continue;
             }
-            for (int i : a) {
+            for (int i: a) {
                 double best = INFINITY;
                 int bj = 0;
-                for (int j : b) {
+                for (int j: b) {
                     const double d = std::abs(notes[i][0] - tn[j].onset);
                     if (d < best) {
                         best = d;
@@ -495,9 +514,12 @@ namespace
         };
         const auto csF = csum(FRAME), csF2 = csum(FRAME2);
         auto at = [&](int h, int t, int l) { return maps.at(h, std::clamp(t, 0, T - 1), l); };
-        auto mx3 = [&](int h, int t, int l) { return std::max(std::max(at(h, t - 1, l), at(h, t, l)), at(h, t + 1, l)); };
+        auto mx3 = [&](int h, int t, int l) {
+            return std::max(std::max(at(h, t - 1, l), at(h, t, l)), at(h, t + 1, l));
+        };
         auto spanMean = [&](const std::vector<float>& cs, int t0, int t1, int l) {
-            return (cs[static_cast<size_t>(t1) * L + l] - cs[static_cast<size_t>(t0) * L + l]) / static_cast<float>(std::max(t1 - t0, 1));
+            return (cs[static_cast<size_t>(t1) * L + l] - cs[static_cast<size_t>(t0) * L + l])
+                   / static_cast<float>(std::max(t1 - t0, 1));
         };
         out.meta.resize(static_cast<size_t>(N) * NC);
         for (int i = 0; i < N; i++) {
@@ -569,9 +591,11 @@ namespace
         const __m256 wv = _mm256_set1_ps(w);
         size_t i = 0;
         for (; i + 8 <= n; i += 8) {
-            const __m256 x = _mm256_cvtph_ps(_mm256_cvtps_ph(_mm256_mul_ps(_mm256_loadu_ps(src + i), wv), _MM_FROUND_TO_NEAREST_INT));
+            const __m256 x = _mm256_cvtph_ps(
+                _mm256_cvtps_ph(_mm256_mul_ps(_mm256_loadu_ps(src + i), wv), _MM_FROUND_TO_NEAREST_INT));
             const __m256 d = _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + i)));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), _mm256_cvtps_ph(_mm256_add_ps(d, x), _MM_FROUND_TO_NEAREST_INT));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i),
+                             _mm256_cvtps_ph(_mm256_add_ps(d, x), _MM_FROUND_TO_NEAREST_INT));
         }
         accumScalar(dst + i, src + i, w, n - i);
     }
@@ -581,7 +605,8 @@ namespace
         size_t i = 0;
         for (; i + 8 <= n; i += 8) {
             const __m256 x = _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), _mm256_cvtps_ph(_mm256_div_ps(x, d), _MM_FROUND_TO_NEAREST_INT));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i),
+                             _mm256_cvtps_ph(_mm256_div_ps(x, d), _MM_FROUND_TO_NEAREST_INT));
         }
         divScalar(dst + i, src + i, dv, n - i);
     }
@@ -628,7 +653,8 @@ namespace
             bool peaks = false; // events = local maxima of the onset evidence only (fewer pairs, more misses)
         };
 
-        explicit StoreSink(Params p) : mP(p)
+        explicit StoreSink(Params p)
+            : mP(p)
         {
         }
 
@@ -722,7 +748,8 @@ namespace
                     for (int l = 0; l < L; l++) {
                         const float o = mOn[static_cast<size_t>(u) * L + l];
                         bool ev = o >= mP.on_th;
-                        if (ev && mP.peaks) { // a local maximum of the onset evidence (the next frame is final: u < t1 - 1)
+                        if (ev
+                            && mP.peaks) { // a local maximum of the onset evidence (the next frame is final: u < t1 - 1)
                             const float prev = u > 0 ? mOn[static_cast<size_t>(u - 1) * L + l] : -1.0f;
                             const float next = u + 1 < t1 ? mOn[static_cast<size_t>(u + 1) * L + l] : -1.0f;
                             ev = o >= prev && o >= next;
@@ -785,8 +812,8 @@ namespace
         static constexpr size_t ENTRY_OVERHEAD = 64; // hash node + vector header, roughly
         size_t bytes() const
         {
-            return mLiveBytes + mPendBytes + mKeptBytes + (mH.size() + mS.size()) * ENTRY_OVERHEAD +
-                   (mOn.size() + mFr.size() + mWs.size() + mWsh.size()) * sizeof(float);
+            return mLiveBytes + mPendBytes + mKeptBytes + (mH.size() + mS.size()) * ENTRY_OVERHEAD
+                   + (mOn.size() + mFr.size() + mWs.size() + mWsh.size()) * sizeof(float);
         }
         const uint16_t* find(const std::unordered_map<int64_t, std::vector<uint16_t>>& m, int t, int l) const
         {
@@ -806,13 +833,14 @@ namespace
     };
 } // namespace
 
-GroupFeatures Grouper::features(const float* y, size_t n, const std::vector<std::array<double, 3>>& notes, Transcriber& tr) const
+GroupFeatures
+    Grouper::features(const float* y, size_t n, const std::vector<std::array<double, 3>>& notes, Transcriber& tr) const
 {
     GroupFeatures out;
     out.n = static_cast<int>(notes.size());
     const NotePlan g = planNotes(notes, n, tr);
     GatherSink sink(g.sp, g.C, g.T, g.L, g.wsum, !(debug && debug->taps_f32));
-    const Maps maps = g.N ? tr.run(y, n, 0.5, &sink, (1u << TapSink::HIDDEN) | (1u << TapSink::STEM)) : Maps{};
+    const Maps maps = g.N ? tr.run(y, n, 0.5, &sink, (1u << TapSink::HIDDEN) | (1u << TapSink::STEM)) : Maps {};
     if (g.N == 0) {
         return out;
     }
@@ -824,11 +852,16 @@ GroupFeatures Grouper::features(const float* y, size_t n, const std::vector<std:
 
 std::unique_ptr<TapSink> Grouper::makeStoreSink() const
 {
-    return std::make_unique<StoreSink>(StoreSink::Params{});
+    return std::make_unique<StoreSink>(StoreSink::Params {});
 }
 
-GroupFeatures Grouper::featuresFromStore(const float* y, size_t n, const std::vector<std::array<double, 3>>& notes_y, TapSink& store,
-                                         const Maps& maps2, Transcriber& tr, const std::function<bool(float)>& progress) const
+GroupFeatures Grouper::featuresFromStore(const float* y,
+                                         size_t n,
+                                         const std::vector<std::array<double, 3>>& notes_y,
+                                         TapSink& store,
+                                         const Maps& maps2,
+                                         Transcriber& tr,
+                                         const std::function<bool(float)>& progress) const
 {
     auto* st = dynamic_cast<StoreSink*>(&store);
     DTT_CHECK(st != nullptr, "featuresFromStore needs the sink made by makeStoreSink()");
@@ -838,18 +871,26 @@ GroupFeatures Grouper::featuresFromStore(const float* y, size_t n, const std::ve
     if (g.N == 0) {
         return out;
     }
-    DTT_CHECK(st->complete() && st->frames() == g.T, "the store has %d final frames, the audio %d (run pass 1 on the same audio)",
-              st->frames(), g.T);
+    DTT_CHECK(st->complete() && st->frames() == g.T,
+              "the store has %d final frames, the audio %d (run pass 1 on the same audio)",
+              st->frames(),
+              g.T);
     DTT_CHECK(st->sawBothTaps(), "the store needs both taps of pass 1 (tap_mask HIDDEN | STEM)");
-    DTT_CHECK(st->lanes() == g.L && st->channels() == g.C, "store taps %d x %d, expected %d x %d", st->lanes(), st->channels(),
-              g.L, g.C);
+    DTT_CHECK(st->lanes() == g.L && st->channels() == g.C,
+              "store taps %d x %d, expected %d x %d",
+              st->lanes(),
+              st->channels(),
+              g.L,
+              g.C);
     {
         // the store's windows must be exactly the hop-0.5 layout's (pass 1 at hop_frac 0.5 or 0.25 on the same audio)
         bool same = st->wsum().size() >= static_cast<size_t>(g.T);
         for (int t = 0; same && t < g.T; t++) {
             same = st->wsum()[t] == g.wsum[t];
         }
-        DTT_CHECK(same, "the store's windows are not the hop-0.5 windows of this audio (run pass 1 at hop_frac 0.5 or 0.25 on y)");
+        DTT_CHECK(
+            same,
+            "the store's windows are not the hop-0.5 windows of this audio (run pass 1 at hop_frac 0.5 or 0.25 on y)");
     }
     const auto t_start = std::chrono::steady_clock::now();
     metaFromMaps(out, g, notes_y, maps2, tr);
@@ -904,12 +945,12 @@ GroupFeatures Grouper::featuresFromStore(const float* y, size_t n, const std::ve
     if (!missing.empty()) {
         std::vector<char> only(lo.starts.size(), 0);
         std::vector<Span> sp;
-        for (int i : missing) {
+        for (int i: missing) {
             sp.push_back(g.sp[i]);
         }
         for (size_t k = 0; k < lo.starts.size(); k++) {
             const int g0 = tr.frameOffset(lo.starts[k], lo.g_pad);
-            for (const Span& s : sp) {
+            for (const Span& s: sp) {
                 if (s.t0 < g0 + lo.Fw && s.lim1 > g0) {
                     only[k] = 1;
                     break;
@@ -927,7 +968,8 @@ GroupFeatures Grouper::featuresFromStore(const float* y, size_t n, const std::ve
         tr.run(y, n, ro);
         const auto X = sink.taps();
         for (size_t q = 0; q < missing.size(); q++) {
-            std::copy(X.begin() + q * N_TAPS * C, X.begin() + (q + 1) * N_TAPS * C,
+            std::copy(X.begin() + q * N_TAPS * C,
+                      X.begin() + (q + 1) * N_TAPS * C,
                       out.X.begin() + static_cast<size_t>(missing[q]) * N_TAPS * C);
         }
     }
@@ -945,7 +987,7 @@ GroupFeatures Grouper::featuresFromStore(const float* y, size_t n, const std::ve
         debug->t_store_recompute = seconds(t_rec);
         debug->store_wsum_matches = true; // checked above
         std::set<int64_t> needH, needS;
-        for (const Span& sp_ : g.sp) {
+        for (const Span& sp_: g.sp) {
             for (int t = sp_.t0; t < sp_.lim1; t++) {
                 needH.insert(static_cast<int64_t>(t) * g.L + sp_.lane);
             }
@@ -991,7 +1033,8 @@ Grouper::Retune Grouper::retune(const float* x16, size_t n) const
 }
 
 // ------------------------------------------------------------------------------------------------------- predict
-GroupPredictions Grouper::predict(const float* y, size_t n, const GroupFeatures& f, const std::function<bool(float)>& progress) const
+GroupPredictions
+    Grouper::predict(const float* y, size_t n, const GroupFeatures& f, const std::function<bool(float)>& progress) const
 {
     const int N = f.n, K = mNet->nInst(), E = mNet->embDim(), D = mNet->d(), OD = mNet->outDim();
     const int TD = N_TAPS * mNet->tapDim();
@@ -1021,7 +1064,8 @@ GroupPredictions Grouper::predict(const float* y, size_t n, const GroupFeatures&
     const size_t xs = static_cast<size_t>(C) * Tf * F;
     const int threads = std::max(1, mBe.threads());
 
-    std::vector<double> acc(static_cast<size_t>(N) * K, 0.0), wsum(N, 0.0), best(N, -1.0), eacc(static_cast<size_t>(N) * E, 0.0);
+    std::vector<double> acc(static_cast<size_t>(N) * K, 0.0), wsum(N, 0.0), best(N, -1.0),
+        eacc(static_cast<size_t>(N) * E, 0.0);
     P.h.assign(static_cast<size_t>(N) * D, 0.0f);
     NoteNet::Inputs in;
     std::vector<float> heads, hidden;
@@ -1068,7 +1112,8 @@ GroupPredictions Grouper::predict(const float* y, size_t n, const GroupFeatures&
                 r[1] = std::min(m[1] - t0f, lim);
                 for (int c = 0; c < TD; c++) {
                     const int tap = c / mNet->tapDim();
-                    const float v = static_cast<float>(f.feat[static_cast<size_t>(rows[j]) * TD + c]) * f.fsc[static_cast<size_t>(rows[j]) * N_TAPS + tap];
+                    const float v = static_cast<float>(f.feat[static_cast<size_t>(rows[j]) * TD + c])
+                                    * f.fsc[static_cast<size_t>(rows[j]) * N_TAPS + tap];
                     ft[static_cast<size_t>(j) * TD + c] = roundHalf(v); // collate holds the taps as float16
                 }
             }
@@ -1181,7 +1226,8 @@ GroupPredictions Grouper::predict(const float* y, size_t n, const GroupFeatures&
 }
 
 // ------------------------------------------------------------------------------------------------------- tracks
-std::vector<GroupTrack> Grouper::tracks(const GroupFeatures& f, const GroupPredictions& P, double r, GroupDecodeTrace* trace) const
+std::vector<GroupTrack>
+    Grouper::tracks(const GroupFeatures& f, const GroupPredictions& P, double r, GroupDecodeTrace* trace) const
 {
     const int N = f.n;
     std::vector<double> on(N), off(N), pitch(N);
@@ -1201,15 +1247,16 @@ std::vector<GroupTrack> Grouper::tracks(const GroupFeatures& f, const GroupPredi
         debug->labels_inst.assign(N, -1);
         debug->labels_track.assign(N, -1);
         for (size_t g = 0; g < groups.size(); g++) {
-            for (int i : groups[g].second) {
+            for (int i: groups[g].second) {
                 debug->labels_inst[i] = groups[g].first;
                 debug->labels_track[i] = static_cast<int64_t>(g);
             }
         }
     }
-    std::stable_sort(groups.begin(), groups.end(), [](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
+    std::stable_sort(
+        groups.begin(), groups.end(), [](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
     std::vector<GroupTrack> out;
-    for (const auto& [k, ids] : groups) {
+    for (const auto& [k, ids]: groups) {
         std::vector<double> onr(ids.size()), offr(ids.size());
         std::vector<int> o(ids.size());
         std::iota(o.begin(), o.end(), 0);
@@ -1226,7 +1273,7 @@ std::vector<GroupTrack> Grouper::tracks(const GroupFeatures& f, const GroupPredi
         });
         std::vector<int> keep;
         int last = -1;
-        for (int q : o) {
+        for (int q: o) {
             if (last >= 0 && pitch[ids[q]] == pitch[ids[last]] && onr[q] - onr[last] <= DEDUP) {
                 continue;
             }
@@ -1237,10 +1284,11 @@ std::vector<GroupTrack> Grouper::tracks(const GroupFeatures& f, const GroupPredi
         GroupTrack t;
         t.instrument = mNames[k];
         t.program = mPrograms[k];
-        for (int q : keep) {
+        for (int q: keep) {
             const int i = ids[q];
             const float vel = std::clamp(20.0f + 107.0f * conf[i], 1.0f, 127.0f);
-            t.notes.push_back({onr[q], std::max(offr[q], onr[q] + 0.02), pitch[i], static_cast<double>(static_cast<int>(vel))});
+            t.notes.push_back(
+                {onr[q], std::max(offr[q], onr[q] + 0.02), pitch[i], static_cast<double>(static_cast<int>(vel))});
         }
         out.push_back(std::move(t));
     }
@@ -1248,8 +1296,11 @@ std::vector<GroupTrack> Grouper::tracks(const GroupFeatures& f, const GroupPredi
 }
 
 // ------------------------------------------------------------------------------------------------------- group
-std::vector<GroupTrack> Grouper::group(const float* audio16k, size_t n, const std::vector<std::array<double, 3>>& notes, Transcriber& tr,
-                                  GroupInfo* info) const
+std::vector<GroupTrack> Grouper::group(const float* audio16k,
+                                       size_t n,
+                                       const std::vector<std::array<double, 3>>& notes,
+                                       Transcriber& tr,
+                                       GroupInfo* info) const
 {
     Retune rt = retune(audio16k, n);
     const double r = rt.r;
@@ -1259,7 +1310,7 @@ std::vector<GroupTrack> Grouper::group(const float* audio16k, size_t n, const st
         debug->y = rt.y;
     }
     std::vector<std::array<double, 3>> nin = notes;
-    for (auto& q : nin) { // onto the retuned time axis
+    for (auto& q: nin) { // onto the retuned time axis
         q[0] /= r;
         q[1] /= r;
     }
@@ -1287,7 +1338,7 @@ std::vector<GroupTrack> Grouper::group(const float* audio16k, size_t n, const st
         info->retune_ratio = r;
         info->notes_in = static_cast<int>(notes.size());
         int no = 0;
-        for (const GroupTrack& tk : out) {
+        for (const GroupTrack& tk: out) {
             no += static_cast<int>(tk.notes.size());
         }
         info->notes_out = no;

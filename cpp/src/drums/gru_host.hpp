@@ -37,7 +37,7 @@ public:
 private:
     int mH = 0;
     std::vector<float> mWt[2]; // W_hh transposed, (H, 3H): the step is an axpy over contiguous rows
-    std::vector<float> mB[2];  // b_hh (3H)
+    std::vector<float> mB[2]; // b_hh (3H)
 };
 
 /**

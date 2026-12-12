@@ -6,8 +6,8 @@ namespace dtt::retune
 {
 
 constexpr int SR = 16000;
-constexpr double MIN_CENTS = 10.0;     // retune only when the estimate is at least this far from A440 ...
-constexpr double MIN_STRENGTH = 0.12;  // ... and consistent enough (resultant length of the circular mean)
+constexpr double MIN_CENTS = 10.0; // retune only when the estimate is at least this far from A440 ...
+constexpr double MIN_STRENGTH = 0.12; // ... and consistent enough (resultant length of the circular mean)
 
 /**
  * grouper/retune.py tuning(): offset from A440 in cents [-50, 50) and strength [0, 1]. Harmonic salience of the square-root

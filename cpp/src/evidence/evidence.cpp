@@ -14,7 +14,8 @@
 namespace dtt
 {
 
-EvidenceRepairer::EvidenceRepairer(const ModelFile& mf, const Backend& be) : mNet(std::make_unique<ev::RepairerNet>(mf, be))
+EvidenceRepairer::EvidenceRepairer(const ModelFile& mf, const Backend& be)
+    : mNet(std::make_unique<ev::RepairerNet>(mf, be))
 {
     mOnTh = mf.f32("tr.th.on_th");
     mV2Th = mf.has("tr.th.v2_th") ? mf.f32("tr.th.v2_th") : -1.0f;
@@ -22,24 +23,27 @@ EvidenceRepairer::EvidenceRepairer(const ModelFile& mf, const Backend& be) : mNe
     mOffTh = mf.f32("tr.th.off_th");
     mKeepTh = mf.f32("ev.keep_th");
     mInsertTh = mf.f32("ev.insert_th");
-    DTT_CHECK(mf.f32("ev.window_s") == 8.0f, "the repairer's window is %g s, this build assumes 8 s", mf.f32("ev.window_s"));
+    DTT_CHECK(
+        mf.f32("ev.window_s") == 8.0f, "the repairer's window is %g s, this build assumes 8 s", mf.f32("ev.window_s"));
 }
 
 EvidenceRepairer::~EvidenceRepairer() = default;
 
 std::unique_ptr<TapSink> EvidenceRepairer::makeSink() const
 {
-    return std::make_unique<ev::HiddenStore>(ev::DecodeThresholds{mOnTh, mV2Th, mFrTh, mOffTh});
+    return std::make_unique<ev::HiddenStore>(ev::DecodeThresholds {mOnTh, mV2Th, mFrTh, mOffTh});
 }
 
-std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps, const std::vector<TranscribedNote>& notes, TapSink& sink,
+std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
+                                                   const std::vector<TranscribedNote>& notes,
+                                                   TapSink& sink,
                                                    RepairInfo* info) const
 {
     using namespace ev;
     using clk = std::chrono::steady_clock;
     auto secs = [](clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); };
     const auto t_ev = clk::now();
-    mTiming = Timing{};
+    mTiming = Timing {};
     auto* hs = dynamic_cast<HiddenStore*>(&sink);
     DTT_CHECK(hs != nullptr, "repair() needs the sink from makeSink()");
     // the evidence of every note (transcribe_with_evidence), in Transcriber.notes order
@@ -65,7 +69,7 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps, const std::
     });
     std::vector<int> pitch, vel;
     std::vector<float> on, dur, evw, logits;
-    for (size_t wi : by_bucket) {
+    for (size_t wi: by_bucket) {
         const WindowSpan& w = wins[wi];
         const int n = w.hi - w.lo;
         pitch.resize(n);
@@ -78,9 +82,11 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps, const std::
             const InNote& x = k[w.lo + j];
             pitch[j] = x.pitch;
             vel[j] = x.vel;
-            on[j] = x.on - t0;                     // (k["on"] - t0).astype(float32)
+            on[j] = x.on - t0; // (k["on"] - t0).astype(float32)
             dur[j] = std::max(x.off - x.on, 0.0f); // np.maximum(k["off"] - k["on"], 0)
-            std::copy_n(ev.data() + static_cast<size_t>(order[w.lo + j]) * N_EV, N_EV, evw.data() + static_cast<size_t>(j) * N_EV);
+            std::copy_n(ev.data() + static_cast<size_t>(order[w.lo + j]) * N_EV,
+                        N_EV,
+                        evw.data() + static_cast<size_t>(j) * N_EV);
         }
         auto t = clk::now();
         mNet->run(n, pitch.data(), vel.data(), on.data(), dur.data(), evw.data(), logits);
@@ -95,7 +101,8 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps, const std::
         addEdits(wins[i], cands[i], e);
     }
     RepairInfo tmp;
-    auto out = applyEdits(k, e, static_cast<double>(mKeepTh), static_cast<double>(mInsertTh), info != nullptr ? info : &tmp);
+    auto out =
+        applyEdits(k, e, static_cast<double>(mKeepTh), static_cast<double>(mInsertTh), info != nullptr ? info : &tmp);
     mTiming.post_s += secs(t_ap);
     return out;
 }

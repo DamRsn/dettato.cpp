@@ -50,7 +50,9 @@ inline int compareLabels(const char* name, const std::vector<int64_t>& ours, con
     if (!ok) {
         std::printf(" (sizes ours %zu ref %zu, %zu differ", ours.size(), ref.size(), diff);
         if (first != SIZE_MAX) {
-            std::printf(", first at %zu: ours %lld ref %lld", first, static_cast<long long>(ours[first]),
+            std::printf(", first at %zu: ours %lld ref %lld",
+                        first,
+                        static_cast<long long>(ours[first]),
                         static_cast<long long>(ref[first]));
         }
         std::printf(")");
@@ -63,7 +65,7 @@ inline int checkClusterCases(const std::string& dir)
 {
     int fails = 0;
     std::printf("decode: random scipy / numpy cases (%s)\n", dir.c_str());
-    {   // fcluster(linkage(y, "average"), t, "distance") - 1
+    { // fcluster(linkage(y, "average"), t, "distance") - 1
         const auto m = i64(npy::load(dir + "/cluster_m.npy")), yoff = i64(npy::load(dir + "/cluster_yoff.npy")),
                    loff = i64(npy::load(dir + "/cluster_laboff.npy")), lab = i64(npy::load(dir + "/cluster_lab.npy"));
         const auto y = npy::load(dir + "/cluster_y.npy");
@@ -81,7 +83,9 @@ inline int checkClusterCases(const std::string& dir)
                 total++;
                 if (!ok) {
                     if (bad < 5) {
-                        std::printf("  fcluster case %zu (m %lld, t %.17g) differs\n", c, static_cast<long long>(m[c]),
+                        std::printf("  fcluster case %zu (m %lld, t %.17g) differs\n",
+                                    c,
+                                    static_cast<long long>(m[c]),
                                     t.data[c * nt + q]);
                     }
                     bad++;
@@ -91,7 +95,7 @@ inline int checkClusterCases(const std::string& dir)
         std::printf("  fcluster(average): %zu / %zu cases exact\n", total - bad, total);
         fails += bad != 0;
     }
-    {   // linear_sum_assignment
+    { // linear_sum_assignment
         const auto shp = i64(npy::load(dir + "/lsap_shape.npy")), coff = i64(npy::load(dir + "/lsap_coff.npy")),
                    roff = i64(npy::load(dir + "/lsap_roff.npy")), rr = i64(npy::load(dir + "/lsap_rows.npy")),
                    cc = i64(npy::load(dir + "/lsap_cols.npy"));
@@ -108,7 +112,9 @@ inline int checkClusterCases(const std::string& dir)
             }
             if (!ok) {
                 if (bad < 5) {
-                    std::printf("  lsap case %zu (%lld x %lld) differs\n", c, static_cast<long long>(shp[2 * c]),
+                    std::printf("  lsap case %zu (%lld x %lld) differs\n",
+                                c,
+                                static_cast<long long>(shp[2 * c]),
                                 static_cast<long long>(shp[2 * c + 1]));
                 }
                 bad++;
@@ -117,7 +123,7 @@ inline int checkClusterCases(const std::string& dir)
         std::printf("  linear_sum_assignment: %zu / %zu cases exact\n", nc - bad, nc);
         fails += bad != 0;
     }
-    {   // np.argsort (default kind)
+    { // np.argsort (default kind)
         const auto off = i64(npy::load(dir + "/argsort_off.npy")), ref = i64(npy::load(dir + "/argsort_ref.npy"));
         const auto x = npy::load(dir + "/argsort_x.npy");
         size_t bad = 0;
@@ -139,7 +145,7 @@ inline int checkClusterCases(const std::string& dir)
         std::printf("  np.argsort: %zu / %zu cases exact\n", nc - bad, nc);
         fails += bad != 0;
     }
-    {   // scipy.special.erf
+    { // scipy.special.erf
         const auto x = npy::load(dir + "/erf_x.npy"), ref = npy::load(dir + "/erf_ref.npy");
         size_t bad = 0;
         for (size_t i = 0; i < x.size(); i++) {
@@ -155,7 +161,9 @@ inline int checkClusterCases(const std::string& dir)
 }
 
 /** Loads Grouper.predict's outputs as py/dump_refs_grouper.py writes them (<fixture>/pred). */
-inline GroupPredictions loadPredictions(const std::string& pd, std::vector<double>& on, std::vector<double>& off,
+inline GroupPredictions loadPredictions(const std::string& pd,
+                                        std::vector<double>& on,
+                                        std::vector<double>& off,
                                         std::vector<double>& pitch)
 {
     GroupPredictions P;
@@ -194,7 +202,8 @@ inline int checkDecodeRefs(const std::string& fixture_dir)
     const GroupPredictions P = loadPredictions(pd, on, off, pitch);
     std::vector<TrackHeadLayer> th;
     for (int i = 0; exists(dd + "/th_w" + std::to_string(i) + ".npy"); i++) {
-        const auto w = npy::load(dd + "/th_w" + std::to_string(i) + ".npy"), b = npy::load(dd + "/th_b" + std::to_string(i) + ".npy");
+        const auto w = npy::load(dd + "/th_w" + std::to_string(i) + ".npy"),
+                   b = npy::load(dd + "/th_b" + std::to_string(i) + ".npy");
         TrackHeadLayer L;
         L.out = static_cast<int>(w.shape[0]);
         L.in = static_cast<int>(w.shape[1]);
@@ -215,7 +224,8 @@ inline int checkDecodeRefs(const std::string& fixture_dir)
     prm.merge = pv[7] != 0;
     prm.absorb = pv[8];
     prm.absorb_frac = pv[9];
-    std::printf("decode on the reference predictions (%s): %d notes, %zu windows\n", fixture_dir.c_str(), P.n, P.wins.size());
+    std::printf(
+        "decode on the reference predictions (%s): %d notes, %zu windows\n", fixture_dir.c_str(), P.n, P.wins.size());
     int fails = 0;
     if (exists(dd + "/dist.npy")) { // float32 distances: bit agreement with numpy (OpenBLAS SSYRK)
         const auto doff = i64(npy::load(dd + "/dist_off.npy"));
@@ -242,8 +252,11 @@ inline int checkDecodeRefs(const std::string& fixture_dir)
                 }
             }
         }
-        std::printf("  float32 window distances: %zu / %zu bit-equal to numpy's (%.4f%%), max rel diff %.2e\n", same, total,
-                    total ? 100.0 * same / total : 100.0, maxrel);
+        std::printf("  float32 window distances: %zu / %zu bit-equal to numpy's (%.4f%%), max rel diff %.2e\n",
+                    same,
+                    total,
+                    total ? 100.0 * same / total : 100.0,
+                    maxrel);
     }
     GroupDecodeTrace tr;
     const auto groups = groupDecode(P, on, off, pitch, th, prm, credit, &tr);
@@ -253,8 +266,8 @@ inline int checkDecodeRefs(const std::string& fixture_dir)
     fails += compareLabels("refined", tr.refined, i64(npy::load(dd + "/refined.npy")));
     fails += compareLabels("folded", tr.folded, i64(npy::load(dd + "/folded.npy")));
     fails += compareLabels("absorbed", tr.absorbed, i64(npy::load(dd + "/absorbed.npy")));
-    std::vector<int64_t> gk, goff{0}, gids;
-    for (const auto& [k, ids] : groups) {
+    std::vector<int64_t> gk, goff {0}, gids;
+    for (const auto& [k, ids]: groups) {
         gk.push_back(k);
         gids.insert(gids.end(), ids.begin(), ids.end());
         goff.push_back(static_cast<int64_t>(gids.size()));
@@ -263,7 +276,7 @@ inline int checkDecodeRefs(const std::string& fixture_dir)
     fails += compareLabels("groups_off", goff, i64(npy::load(dd + "/groups_off.npy")));
     fails += compareLabels("groups_ids", gids, i64(npy::load(dd + "/groups_ids.npy")));
     std::printf("  -> %zu tracks:", groups.size());
-    for (const auto& [k, ids] : groups) {
+    for (const auto& [k, ids]: groups) {
         std::printf(" %d(%zu)", k, ids.size());
     }
     std::printf("  %s\n", fails ? "MISMATCH" : "identical to the reference");

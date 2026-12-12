@@ -37,7 +37,7 @@ const char* describe(Error e);
 
 /** A device the networks can run on. */
 struct Device {
-    std::string name;    // e.g. "NVIDIA GeForce RTX 5060", "Apple M1 Pro", "CPU"
+    std::string name; // e.g. "NVIDIA GeForce RTX 5060", "Apple M1 Pro", "CPU"
     std::string backend; // "Metal", "Vulkan" or "CPU"
     bool integrated = false;
     size_t memory_total = 0; // bytes, 0 when unknown
@@ -67,15 +67,15 @@ struct LoadOptions {
 
 enum class Stage : uint8_t {
     Transcribing, // the tuning check and the transcriber (one pass over the whole recording)
-    Repairing,    // the evidence repairer
-    Grouping,     // the grouper (instrument tracks)
-    Drums,        // the drum model (on a GPU it runs alongside Repairing and Grouping; this stage waits for it)
+    Repairing, // the evidence repairer
+    Grouping, // the grouper (instrument tracks)
+    Drums, // the drum model (on a GPU it runs alongside Repairing and Grouping; this stage waits for it)
 };
 
 struct Progress {
     Stage stage;
     float stage_fraction; // 0..1 within the stage
-    float overall;        // 0..1 over the whole call (stages weighted by their typical run time)
+    float overall; // 0..1 over the whole call (stages weighted by their typical run time)
 };
 
 struct TranscribeOptions {
@@ -92,25 +92,25 @@ struct TranscribeOptions {
 /** One instrument track. Drums are their own track (is_drum, program unused). */
 struct Track {
     std::string name; // the instrument, e.g. "piano", "alto sax", "drums"
-    int program = 0;  // General MIDI program 0-127 the track is written with
+    int program = 0; // General MIDI program 0-127 the track is written with
     bool is_drum = false;
 };
 
 struct Note {
-    double onset = 0;  // seconds from the start of the signal
+    double onset = 0; // seconds from the start of the signal
     double offset = 0;
-    int pitch = 0;     // MIDI note; the GM percussion key for drums
-    int velocity = 0;  // 1-127
-    int track = 0;     // index into Transcription::tracks
+    int pitch = 0; // MIDI note; the GM percussion key for drums
+    int velocity = 0; // 1-127
+    int track = 0; // index into Transcription::tracks
 };
 
 struct Transcription {
     std::vector<Track> tracks; // pitched tracks largest first, then the drum track if any
-    std::vector<Note> notes;   // sorted by (onset, track, pitch)
+    std::vector<Note> notes; // sorted by (onset, track, pitch)
     double seconds = 0;
-    double tuning_cents = 0;     // the recording's offset from A440
-    std::string drum_model;      // "drum-kit", "orchestral", or empty when the drums did not run
-    int notes_transcribed = 0;   // before the evidence repairer
+    double tuning_cents = 0; // the recording's offset from A440
+    std::string drum_model; // "drum-kit", "orchestral", or empty when the drums did not run
+    int notes_transcribed = 0; // before the evidence repairer
     int notes_dropped = 0;
     int notes_inserted = 0;
 };
@@ -126,8 +126,8 @@ public:
      * internally). Samples that are not finite are read as silence. Blocking: seconds to minutes. One call at a time
      * per Pipeline.
      */
-    std::expected<Transcription, Error> transcribe(std::span<const float> mono, double sample_rate,
-                                                   const TranscribeOptions& options = {});
+    std::expected<Transcription, Error>
+        transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& options = {});
 
     /** The device the networks run on. */
     const Device& device() const;

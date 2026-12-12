@@ -16,16 +16,22 @@ struct DecodeParams {
 };
 
 struct DecodedNote {
-    double onset;  // s
+    double onset; // s
     double offset; // s
-    int pitch;     // MIDI
+    int pitch; // MIDI
 };
 
 /**
  * dettato/transcriber/decode.py decode: one voice's (T, L) onset / frame / offset maps (row-major, lane fastest) ->
  * notes sorted by (onset, offset, pitch).
  */
-std::vector<DecodedNote> decodeVoice(const float* onset, const float* frame, const float* offset, int T, int L, double hop,
-                                     const DecodeParams& p, int pitch_lo = 21);
+std::vector<DecodedNote> decodeVoice(const float* onset,
+                                     const float* frame,
+                                     const float* offset,
+                                     int T,
+                                     int L,
+                                     double hop,
+                                     const DecodeParams& p,
+                                     int pitch_lo = 21);
 
 } // namespace dtt

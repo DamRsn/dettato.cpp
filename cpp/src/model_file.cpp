@@ -19,13 +19,15 @@ ModelFile::ModelFile(const std::string& path, ggml_backend_t backend)
 
     const int64_t ver = gguf_find_key(mGguf, "dettato.format_version");
     DTT_CHECK(ver >= 0, "%s is not a dettato checkpoint", path.c_str());
-    DTT_CHECK(gguf_get_val_u32(mGguf, ver) == 1, "unsupported dettato checkpoint version %u", gguf_get_val_u32(mGguf, ver));
+    DTT_CHECK(
+        gguf_get_val_u32(mGguf, ver) == 1, "unsupported dettato checkpoint version %u", gguf_get_val_u32(mGguf, ver));
 
     mBuffer = ggml_backend_alloc_ctx_tensors(mCtx, backend);
     DTT_CHECK(mBuffer != nullptr, "cannot allocate the weights on the device");
     ggml_backend_buffer_set_usage(mBuffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
 
-    std::unique_ptr<FILE, int (*)(FILE*)> f(ggml_fopen(path.c_str(), "rb"), &std::fclose); // UTF-8 name, like gguf_init_from_file
+    std::unique_ptr<FILE, int (*)(FILE*)> f(ggml_fopen(path.c_str(), "rb"),
+                                            &std::fclose); // UTF-8 name, like gguf_init_from_file
     DTT_CHECK(f != nullptr, "cannot open %s", path.c_str());
     const size_t data0 = gguf_get_data_offset(mGguf);
     std::vector<uint8_t> tmp;
@@ -36,9 +38,11 @@ ModelFile::ModelFile(const std::string& path, ggml_backend_t backend)
         const size_t n = ggml_nbytes(t);
         tmp.resize(n);
 #if defined(_WIN32)
-        DTT_CHECK(_fseeki64(f.get(), static_cast<long long>(data0 + gguf_get_tensor_offset(mGguf, i)), SEEK_SET) == 0, "seek failed");
+        DTT_CHECK(_fseeki64(f.get(), static_cast<long long>(data0 + gguf_get_tensor_offset(mGguf, i)), SEEK_SET) == 0,
+                  "seek failed");
 #else
-        DTT_CHECK(fseeko(f.get(), static_cast<off_t>(data0 + gguf_get_tensor_offset(mGguf, i)), SEEK_SET) == 0, "seek failed");
+        DTT_CHECK(fseeko(f.get(), static_cast<off_t>(data0 + gguf_get_tensor_offset(mGguf, i)), SEEK_SET) == 0,
+                  "seek failed");
 #endif
         DTT_CHECK(std::fread(tmp.data(), 1, n, f.get()) == n, "short read for %s", name);
         ggml_backend_tensor_set(t, tmp.data(), 0, n);
