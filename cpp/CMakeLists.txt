@@ -62,6 +62,7 @@ endif()
 # their own lists (tools/, tests/).
 add_library(dettato_ggml STATIC
     src/pipeline.cpp
+    src/log.cpp
     src/backend.cpp
     src/cpu_threads.cpp
     src/graph.cpp

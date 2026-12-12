@@ -82,7 +82,7 @@ MuScriptor rows were measured on 2026-11-18 with muscriptor.cpp 8589219.
 
 Over the 49 benchmark recordings: 18.5x real time, on a machine that was busy with other jobs during that run.
 
-Where the time goes (`DETTATO_TIMING=1`): the transcriber 8.7 s, the grouper's features 1.4 s (most of it recomputing
+Where the time goes (`dettato_cli --verbose`): the transcriber 8.7 s, the grouper's features 1.4 s (most of it recomputing
 the few windows that the store kept nothing for, near notes the repairer inserted), the grouper network and decode
 1.4 s, resampling and the tuning check 0.55 s, the evidence repairer 0.15 s. The drums (2.7 s) run alongside the
 repairer and the grouper on a second backend instance of the same GPU.

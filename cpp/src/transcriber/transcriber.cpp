@@ -15,13 +15,14 @@
 namespace dtt
 {
 
-Transcriber::Transcriber(const ModelFile& mf, const Backend& be, int batch, LaneNet::Taps taps)
+Transcriber::Transcriber(
+    const ModelFile& mf, const Backend& be, int batch, LaneNet::Taps taps, LaneNet::Attention attention)
     : mHcqt(mf, "tr")
     , mTaps(taps)
 {
     mHop = 0.01 * 2; // model.hop_out = 0.01 * t_stride, bit for bit
     const int frames10 = static_cast<int>(std::lround(WIN_S * SR)) / Hcqt::HOP;
-    mNet = std::make_unique<LaneNet>(mf, be, batch, frames10, taps);
+    mNet = std::make_unique<LaneNet>(mf, be, batch, frames10, taps, attention);
     mParams.on_th = mf.f32("tr.th.on_th");
     mParams.off_th = mf.f32("tr.th.off_th");
     mParams.fr_th = mf.f32("tr.th.fr_th");

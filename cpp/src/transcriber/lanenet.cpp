@@ -1,7 +1,6 @@
 #include "transcriber/lanenet.hpp"
 
 #include <cmath>
-#include <cstdlib>
 #include <numeric>
 
 #include <ggml-backend.h>
@@ -215,7 +214,7 @@ ggml_tensor* LaneNet::gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, co
     return ggml_add(ctx, x, o);
 }
 
-LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps)
+LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps, Attention mode)
     : mBe(be)
     , mBatch(batch)
     , mT10(frames10)
@@ -231,10 +230,7 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
     mHeads = static_cast<int>(mf.tensor(p + ".head.b")->ne[0]);
     mPmixS = mf.tensor(p + ".pmix_S");
     mPmixBroadcast = be.matmulBroadcastsDim3();
-    mFlashAttn = !be.isCpu(); // on the CPU the explicit path is exact (flash attention reads an f16 mask) and as fast
-    if (const char* e = std::getenv("DETTATO_FLASH_ATTN")) {
-        mFlashAttn = e[0] != '0';
-    }
+    mFlashAttn = mode == Attention::Auto ? !be.isCpu() : mode == Attention::Fused;
     const int depth = static_cast<int>(mf.u32(p + ".depth"));
     const int refine = static_cast<int>(mf.u32(p + ".refine"));
     const auto dil = mf.i32s(p + ".dilations");

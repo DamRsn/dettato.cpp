@@ -1,8 +1,11 @@
-//   dettato_cli MODEL.gguf IN.wav [IN2.wav ...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums] [--only NAME[,NAME...]] [--list-devices]
+//   dettato_cli MODEL.gguf IN.wav [IN2.wav ...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums]
+//               [--only NAME[,NAME...]] [--verbose] [--list-devices]
 //
 // --only keeps the tracks whose instrument name contains one of the names (case-insensitive), e.g. --only drums.
+// --verbose prints the library's log on stderr: the time of every stage, and why a device was passed over.
 //
-// Writes OUTDIR/<name>.mid and OUTDIR/<name>.json (tracks, note counts, tuning, drum model, timing), like the Python CLI.
+// Writes OUTDIR/<name>.mid and OUTDIR/<name>.json (tracks, note counts, tuning, drum model, timing), like the Python
+// CLI.
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dettato/dettato.hpp"
@@ -44,7 +48,7 @@ int main(int argc, char** argv)
     std::vector<std::string> inputs;
     std::string model, out_dir = ".", device = "auto";
     int threads = 0;
-    bool drums = true;
+    bool drums = true, verbose = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         if (a == "-o" && i + 1 < argc) {
@@ -55,6 +59,8 @@ int main(int argc, char** argv)
             threads = std::stoi(argv[++i]);
         } else if (a == "--no-drums") {
             drums = false;
+        } else if (a == "--verbose") {
+            verbose = true;
         } else if (a == "--only") {
             if (i + 1 >= argc || std::string(argv[i + 1]).starts_with("--")) {
                 std::fprintf(stderr, "--only requires a comma-separated list of instrument names\n");
@@ -97,12 +103,19 @@ int main(int argc, char** argv)
         }
     }
     if (model.empty() || inputs.empty()) {
-        std::fprintf(
-            stderr,
-            "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums] [--only NAME[,NAME...]]\n",
-            argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums]\n"
+                     "       [--only NAME[,NAME...]] [--verbose] [--list-devices]\n",
+                     argv[0]);
         return 2;
     }
+
+    if (verbose) {
+        dtt::setLogCallback(
+            [](dtt::LogLevel, std::string_view text) { std::fwrite(text.data(), 1, text.size(), stderr); },
+            dtt::LogLevel::Debug);
+    }
+
     dtt::LoadOptions lo;
     lo.n_threads = threads;
     if (device == "cpu") {

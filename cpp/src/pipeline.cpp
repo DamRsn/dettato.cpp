@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <atomic>
 #include <future>
 #include <mutex>
@@ -21,6 +19,7 @@
 #include "dsp/resample.hpp"
 #include "evidence/evidence.hpp"
 #include "grouper/grouper.hpp"
+#include "log.hpp"
 #include "model_file.hpp"
 #include "transcriber/transcriber.hpp"
 
@@ -177,21 +176,33 @@ const std::string& Pipeline::lastErrorMessage() const
 
 std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path, LoadOptions options)
 {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
-        return std::unexpected(Error::FileNotFound);
-    }
     const std::u8string p8 = path.u8string(); // ggml opens files by UTF-8 name (wide on Windows)
     const std::string path_utf8(p8.begin(), p8.end());
+
+    // every failure leaves through here: the reason goes to the caller's error_detail and to the log
+    auto fail = [&](Error e, const std::string& why) -> std::unexpected<Error> {
+        if (options.error_detail) {
+            *options.error_detail = why;
+        }
+        if (e != Error::Cancelled) {
+            logMessage(LogLevel::Error,
+                       format("load failed (%s)%s%s", describe(e), why.empty() ? "" : ": ", why.c_str()));
+        }
+        return std::unexpected(e);
+    };
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) {
+        logMessage(LogLevel::Error, format("load failed (%s): %s", describe(Error::FileNotFound), path_utf8.c_str()));
+        return std::unexpected(Error::FileNotFound);
+    }
+
     const auto devices = availableDevices();
     std::string dev = "auto";
     if (options.device) {
         if (*options.device >= devices.size()) {
-            if (options.error_detail) {
-                *options.error_detail =
-                    format("device %zu does not exist (%zu devices)", *options.device, devices.size());
-            }
-            return std::unexpected(Error::DeviceUnavailable);
+            return fail(Error::DeviceUnavailable,
+                        format("device %zu does not exist (%zu devices)", *options.device, devices.size()));
         }
         dev = *options.device + 1 == devices.size() ? "cpu" : std::to_string(gpuIndices()[*options.device]);
     }
@@ -241,14 +252,16 @@ std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path,
         r = attempt("cpu");
         if (r) {
             why = "the GPU could not be used, so the CPU runs the networks: " + gpu_why;
+            logMessage(LogLevel::Warn, why);
         }
+    }
+    if (!r) {
+        return fail(r.error(), why);
     }
     if (options.error_detail) {
         *options.error_detail = why;
     }
-    if (!r) {
-        return std::unexpected(r.error());
-    }
+
     std::unique_ptr<Impl> impl = std::move(*r);
     impl->device = Device {"CPU", "CPU", false, 0};
     if (!impl->be->isCpu()) {
@@ -307,6 +320,8 @@ std::expected<Transcription, Error>
     }
     if (sample_rate < 16000.0 || !std::isfinite(sample_rate)) {
         I.error = "sample rate must be at least 16 kHz";
+        logMessage(LogLevel::Error,
+                   format("transcribe failed (%s): %s", describe(Error::InvalidArgument), I.error.c_str()));
         return std::unexpected(Error::InvalidArgument);
     }
     auto report = [&](Stage s, float f) {
@@ -334,17 +349,19 @@ std::expected<Transcription, Error>
         }
         return !poll_cancel();
     };
-    // DETTATO_TIMING=1: per-stage wall times on stderr
-    const bool timing = std::getenv("DETTATO_TIMING") != nullptr;
+
+    // the wall time of every stage, as Debug log lines
+    const bool timing = logEnabled(LogLevel::Debug);
     auto t_last = std::chrono::steady_clock::now();
     auto lap = [&](const char* what) {
         if (timing) {
             const auto now = std::chrono::steady_clock::now();
-            std::fprintf(
-                stderr, "  [dettato] %-28s %7.2f s\n", what, std::chrono::duration<double>(now - t_last).count());
+            const double seconds = std::chrono::duration<double>(now - t_last).count();
+            logMessage(LogLevel::Debug, format("%-28s %7.2f s", what, seconds));
             t_last = now;
         }
     };
+
     try {
         Transcription out;
         out.seconds = mono.size() / sample_rate;
@@ -457,8 +474,8 @@ std::expected<Transcription, Error>
             }
             const DrumResult dres = drums_async.valid() ? drums_async.get() : run_drums();
             if (timing) {
-                std::fprintf(
-                    stderr, "  [dettato] (drums ran %.2f s%s)\n", dres.seconds, I.be_drums ? ", in parallel" : "");
+                logMessage(LogLevel::Debug,
+                           format("(drums ran %.2f s%s)", dres.seconds, I.be_drums ? ", in parallel" : ""));
             }
             lap(I.be_drums ? "drums (waiting for)" : "drums");
             const auto& hits = dres.hits;
@@ -481,6 +498,7 @@ std::expected<Transcription, Error>
         return std::unexpected(Error::Cancelled);
     } catch (const std::exception& e) {
         I.error = e.what();
+        logMessage(LogLevel::Error, format("transcribe failed (%s): %s", describe(Error::Internal), e.what()));
         return std::unexpected(Error::Internal);
     }
 }

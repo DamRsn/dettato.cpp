@@ -11,11 +11,15 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dettato/dettato.hpp"
@@ -118,6 +122,64 @@ TEST_CASE("load() reports a missing file and a file that is not a checkpoint", "
     o.device = dtt::availableDevices().size() - 1;
     CHECK(dtt::Pipeline::load(p, o).error() == dtt::Error::InvalidCheckpoint);
     std::filesystem::remove(p);
+}
+
+TEST_CASE("the log callback says why a load failed, and max_level and an empty callback silence it", "[pure][api]")
+{
+    std::vector<std::pair<dtt::LogLevel, std::string>> lines;
+    const auto keep = [&](dtt::LogLevel level, std::string_view text) { lines.emplace_back(level, std::string(text)); };
+
+    dtt::setLogCallback(keep);
+    CHECK(dtt::Pipeline::load("this file does not exist.gguf").error() == dtt::Error::FileNotFound);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].first == dtt::LogLevel::Error);
+    CHECK(lines[0].second.starts_with("dettato: load failed (model file not found)"));
+    CHECK(lines[0].second.ends_with("\n"));
+
+    lines.clear();
+    dtt::setLogCallback(keep, dtt::LogLevel::Off);
+    CHECK(!dtt::Pipeline::load("this file does not exist.gguf").has_value());
+    CHECK(lines.empty());
+
+    dtt::setLogCallback({});
+    CHECK(!dtt::Pipeline::load("this file does not exist.gguf").has_value());
+    CHECK(lines.empty());
+}
+
+TEST_CASE("the log callback gets the time of every stage at Debug, and none of them at Warn", "[model]")
+{
+    if (testModel() == nullptr) {
+        SKIP("DETTATO_TEST_MODEL is not set");
+    }
+    dtt::Pipeline& p = cpuPipeline();
+    const auto x = testSignal(16000.0);
+
+    // the library's own lines; ggml's come through the same callback, from its threads too
+    std::mutex mutex;
+    std::vector<std::string> own;
+    const auto keep = [&](dtt::LogLevel, std::string_view text) {
+        if (text.starts_with("dettato: ")) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            own.emplace_back(text);
+        }
+    };
+    const auto has = [&](const char* what) {
+        return std::any_of(
+            own.begin(), own.end(), [&](const std::string& line) { return line.find(what) != std::string::npos; });
+    };
+
+    dtt::setLogCallback(keep, dtt::LogLevel::Debug);
+    REQUIRE(p.transcribe(x, 16000.0).has_value());
+    CHECK(has("transcriber"));
+    CHECK(has("evidence repairer"));
+    CHECK(has("grouper"));
+
+    own.clear();
+    dtt::setLogCallback(keep); // Warn
+    REQUIRE(p.transcribe(x, 16000.0).has_value());
+    CHECK(own.empty());
+
+    dtt::setLogCallback({});
 }
 
 TEST_CASE("a tone sequence comes out as its notes", "[model]")

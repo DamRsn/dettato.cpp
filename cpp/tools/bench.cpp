@@ -1,6 +1,7 @@
 // Transcriber throughput: dettato_bench MODEL.gguf AUDIO16K.npy [--device D] [--batch B] [--threads N] [--hop-frac F]
-//                                                        [--taps none|hidden|both] [--repeat R]
+//                                                        [--taps none|hidden|both] [--attention auto|fused|explicit]
 // Times the CPU front end, the network and the readback separately, then a full Transcriber::run.
+// --attention: ggml's fused attention op or the explicit softmax (auto: fused on a GPU, explicit on the CPU).
 
 #include <chrono>
 #include <cstdio>
@@ -38,10 +39,10 @@ struct NullSink : TapSink {
 int main(int argc, char** argv)
 {
     if (argc < 3) {
-        std::fprintf(
-            stderr,
-            "usage: %s MODEL.gguf AUDIO16K.npy [--device D] [--batch B] [--threads N] [--hop-frac F] [--taps none|hidden|both]\n",
-            argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s MODEL.gguf AUDIO16K.npy [--device D] [--batch B] [--threads N] [--hop-frac F]\n"
+                     "       [--taps none|hidden|both] [--attention auto|fused|explicit]\n",
+                     argv[0]);
         return 2;
     }
     try {
@@ -51,8 +52,15 @@ int main(int argc, char** argv)
         const std::string taps = arg(argc, argv, "--taps", "hidden");
         const int B = std::stoi(arg(argc, argv, "--batch", "4"));
         const double hop_frac = std::stod(arg(argc, argv, "--hop-frac", "0.5"));
-        Transcriber tr(
-            mf, be, B, LaneNet::Taps {taps != "none", taps == "both", false, arg(argc, argv, "--tap-f16", "0") == "1"});
+        const std::string attn = arg(argc, argv, "--attention", "auto");
+        const LaneNet::Attention attention = attn == "fused"      ? LaneNet::Attention::Fused
+                                             : attn == "explicit" ? LaneNet::Attention::Explicit
+                                                                  : LaneNet::Attention::Auto;
+        Transcriber tr(mf,
+                       be,
+                       B,
+                       LaneNet::Taps {taps != "none", taps == "both", false, arg(argc, argv, "--tap-f16", "0") == "1"},
+                       attention);
         std::printf("backend %s | load %.0f ms | graph %d nodes, compute buffer %.0f MB | batch %d\n",
                     be.name().c_str(),
                     ms(t_load),

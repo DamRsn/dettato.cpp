@@ -30,7 +30,15 @@ public:
             false; // read the taps back as float16 (half the transfer; the Python package accumulates them in f16)
     };
 
-    LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps);
+    /** How the attention layers are computed. */
+    enum class Attention {
+        Auto, // Fused on a GPU; Explicit on the CPU, where it is exact (the fused op reads an f16 mask) and as fast
+        Fused, // ggml_flash_attn_ext; a backend without it for these shapes gets Explicit all the same
+        Explicit, // matmul, softmax, matmul
+    };
+
+    LaneNet(
+        const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps, Attention mode = Attention::Auto);
     ~LaneNet();
     LaneNet(const LaneNet&) = delete;
     LaneNet& operator=(const LaneNet&) = delete;
@@ -76,7 +84,7 @@ private:
     const Backend& mBe;
     int mBatch, mT10, mT20, mT40, mC, mLanes, mLanesStem, mBins, mInCh, mHeads, mNH, mGruH, mKt;
     ggml_tensor* mPmixS = nullptr; // [K + 1, P * P] lane-shift indicator, see py/convert.py pmix_shift
-    bool mFlashAttn = true; // fused attention (ggml_flash_attn_ext); DETTATO_FLASH_ATTN=0 for the explicit path
+    bool mFlashAttn = true; // fused attention (ggml_flash_attn_ext), see Attention
     bool mPmixBroadcast = true; // PitchMix's matmul broadcasts the lane matrices over the batch (dim 3); where the
     // backend cannot (Backend::matmulBroadcastsDim3), they are repeated per window
 

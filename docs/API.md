@@ -1,8 +1,8 @@
 # API
 
-Everything is in `cpp/include/dettato/dettato.hpp`, namespace `dtt`. The shape follows muscriptor.cpp's
-`msl::Transcriber`: a static `load()` returning `std::expected`, a blocking `transcribe()`, options structs with
-`should_cancel` and `on_progress` callbacks, and a device list.
+Everything is in `cpp/include/dettato/dettato.hpp` (it includes `dettato/log.hpp`, the log callback), namespace `dtt`.
+The shape follows muscriptor.cpp's `msl::Transcriber`: a static `load()` returning `std::expected`, a blocking
+`transcribe()`, options structs with `should_cancel` and `on_progress` callbacks, a device list, and a log callback.
 
 ```c++
 #include "dettato/dettato.hpp"
@@ -115,10 +115,25 @@ recording: copies of the audio, the transcriber's output maps, the evidence repa
 candidate notes (130 MB for 4 minutes), the grouper's store (up to 360 MB) and the drum model, which reads the whole
 song at once.
 
-## Environment variables
+## Logging
 
-- `DETTATO_TIMING=1`: per-stage wall times on stderr.
-- `DETTATO_FLASH_ATTN=0|1`: turn ggml's flash attention off or on for the transcriber's attention (default: on for GPUs;
-  off for the CPU, where the explicit softmax is exact and as fast). A backend without flash attention for these shapes
-  falls back to the explicit path by itself.
-- `GGML_NO_BACKTRACE=1`: a failed ggml assertion prints its message instead of trying to attach a debugger.
+The library writes nothing to stdout or stderr. `setLogCallback(callback, max_level)` installs a sink for its messages,
+each one line prefixed `dettato: `:
+
+| `LogLevel` | what |
+|---|---|
+| `Error` | why a `load()` or a `transcribe()` failed |
+| `Warn` | why Auto passed over the GPU and loaded on the CPU |
+| `Debug` | the wall time of every stage of a `transcribe()` |
+
+It works like `msl::setLogCallback`: process-global, the last call wins, `max_level` (default `Warn`) drops anything
+less severe, and an empty callback restores silence. Call it before loading a model.
+
+ggml's own messages come through the same sink once a callback is installed. ggml has one log hook per process and this
+call takes it, so a host that also links muscriptor.cpp should give both libraries the same sink. A host that never
+calls `setLogCallback` keeps ggml's hook as it is.
+
+`dettato_cli --verbose` prints the log at `Debug`.
+
+The library reads no environment variables. ggml reads its own: `GGML_NO_BACKTRACE=1` makes a failed ggml assertion
+print its message instead of trying to attach a debugger.

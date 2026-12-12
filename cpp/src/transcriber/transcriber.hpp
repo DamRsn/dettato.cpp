@@ -63,7 +63,11 @@ public:
     static constexpr int SR = 16000;
     static constexpr double WIN_S = 8.0;
 
-    Transcriber(const ModelFile& mf, const Backend& be, int batch, LaneNet::Taps taps);
+    Transcriber(const ModelFile& mf,
+                const Backend& be,
+                int batch,
+                LaneNet::Taps taps,
+                LaneNet::Attention attention = LaneNet::Attention::Auto);
     ~Transcriber();
 
     double hop() const { return mHop; }

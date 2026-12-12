@@ -46,7 +46,7 @@ that provides ggml configures it.
 
 ## Using it from another CMake project
 
-The library is the static target `dettato_ggml`, with one public header, `dettato/dettato.hpp`.
+The library is the static target `dettato_ggml`. A host includes one header, `dettato/dettato.hpp`.
 
 ```cmake
 add_subdirectory(third_party/dettato.cpp/cpp)

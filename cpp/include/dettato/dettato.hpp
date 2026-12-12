@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "dettato/log.hpp"
+
 namespace dtt
 {
 
