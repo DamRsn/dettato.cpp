@@ -8,6 +8,7 @@
 #include <ggml.h>
 
 #include "common.hpp"
+#include "log.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -34,6 +35,8 @@ namespace
 size_t Backend::deviceCount()
 {
     static const size_t count = []() -> size_t {
+        installLogHook(); // listing the devices is the library's first ggml call
+
 #if defined(_WIN32) && defined(DETTATO_HAS_VULKAN)
         if (LoadLibraryW(L"vulkan-1.dll") == nullptr) {
             return 0; // no Vulkan loader: the first Vulkan call would fault (see the header)
@@ -65,6 +68,8 @@ size_t Backend::deviceCount()
 
 Backend::Backend(const std::string& device, int n_threads)
 {
+    installLogHook(); // for a caller that names the CPU, which does not list the devices
+
     mThreads = n_threads > 0 ? n_threads : defaultThreadCount();
     ggml_backend_dev_t dev = nullptr;
     const bool is_index = !device.empty() && std::all_of(device.begin(), device.end(), [](char c) {

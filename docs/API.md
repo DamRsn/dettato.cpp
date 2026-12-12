@@ -124,14 +124,18 @@ each one line prefixed `dettato: `:
 |---|---|
 | `Error` | why a `load()` or a `transcribe()` failed |
 | `Warn` | why Auto passed over the GPU and loaded on the CPU; a note repaired without its hidden states (a bug) |
-| `Debug` | the wall time of every stage of a `transcribe()`, and the size of the grouper's store |
+| `Debug` | the wall time of every stage of a `transcribe()`, and what the grouper's store kept |
 
 It works like `msl::setLogCallback`: process-global, the last call wins, `max_level` (default `Warn`) drops anything
-less severe, and an empty callback restores silence. Call it before loading a model.
+less severe, and an empty callback restores silence. Call it before loading a model. The callback must be safe to call
+from several threads at once: on a GPU the drum stage runs on a thread of its own, alongside the other stages.
 
-ggml's own messages come through the same sink once a callback is installed. ggml has one log hook per process and this
-call takes it, so a host that also links muscriptor.cpp should give both libraries the same sink. A host that never
-calls `setLogCallback` keeps ggml's hook as it is.
+ggml's own messages come through the same sink, without the prefix. Before its first ggml call the library points
+ggml's log hook at the sink, in place of ggml's own handler, which writes every message to stderr; so without a
+callback ggml is silent too. (ggml's Vulkan backend writes some errors and warnings straight to `std::cerr`, bypassing
+the hook.) ggml has one log hook per process, and the library that took it last receives ggml's messages for every
+library in the process: a host that also links muscriptor.cpp, which takes the hook the same way, should give both
+libraries the same sink.
 
 `dettato_cli --verbose` prints the log at `Debug`.
 

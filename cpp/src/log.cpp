@@ -61,11 +61,13 @@ void setLogCallback(LogCallback callback, LogLevel max_level)
     gCallback = std::move(callback);
     gMaxLevel = max_level;
 
-    // ggml's hook is one per process, so it is taken only when a host asks for the messages: one that never does keeps
-    // the hook it has (in NeuralNote, muscriptor.cpp's). Once: ggml_log_set writes a global without synchronisation.
-    if (gCallback) {
-        std::call_once(gHooked, [] { ggml_log_set(forward, nullptr); });
-    }
+    installLogHook();
+}
+
+void installLogHook()
+{
+    // once: ggml_log_set writes a global without synchronisation, and two threads may load a model at the same time
+    std::call_once(gHooked, [] { ggml_log_set(forward, nullptr); });
 }
 
 bool logEnabled(LogLevel level)
