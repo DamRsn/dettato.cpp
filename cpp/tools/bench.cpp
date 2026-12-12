@@ -59,12 +59,8 @@ int main(int argc, char** argv)
                                              : attn == "explicit" ? LaneNet::Attention::Explicit
                                                                   : LaneNet::Attention::Auto;
         Transcriber tr(mf, be, B, LaneNet::Taps {taps != "none", taps == "both"}, attention);
-        std::printf("backend %s | load %.0f ms | graph %d nodes, compute buffer %.0f MB | batch %d\n",
-                    be.name().c_str(),
-                    ms(t_load),
-                    tr.net().nodes(),
-                    tr.net().computeBytes() / 1e6,
-                    B);
+        const Hcqt hcqt(mf); // the front end on its own, to time it
+        std::printf("backend %s | load %.0f ms | batch %d\n", be.name().c_str(), ms(t_load), B);
         const auto audio = npy::load(argv[2]).f32();
         const double secs = audio.size() / 16000.0;
 
@@ -78,7 +74,7 @@ int main(int argc, char** argv)
             auto t = clk::now();
 
             for (int k = 0; k < B; k++) {
-                tr.hcqt().compute(
+                hcqt.compute(
                     audio.data() + std::min(s0, audio.size() - std::min(audio.size(), W)), W, xin.data() + per * k);
             }
 
@@ -104,8 +100,16 @@ int main(int argc, char** argv)
         }
 
         NullSink sink;
+        Transcriber::RunOptions ro;
+        ro.hop_frac = hop_frac;
+
+        if (taps != "none") {
+            ro.sink = &sink;
+            ro.tap_mask = 1u << TapSink::HIDDEN;
+        }
+
         const auto t = clk::now();
-        const Maps maps = tr.run(audio.data(), audio.size(), hop_frac, taps != "none" ? &sink : nullptr);
+        const Maps maps = tr.run(audio.data(), audio.size(), ro);
         const double s = ms(t) / 1000.0;
         const auto lo = tr.layout(audio.size(), hop_frac);
         std::printf("run: %.1f s audio, %zu windows (hop_frac %.2f): %.2f s = %.1f ms/window, RTF %.2f, %zu notes\n",

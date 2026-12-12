@@ -5,11 +5,11 @@
 //                        [--cq-chunk FRAMES]   (the windowed cq branch above 1.5 windows; 0 = one graph)
 //                        [--poll P]            (CPU: a persistent ggml threadpool with polling level P, an experiment)
 //
-// 1. features: the level gain; with Python's 16 kHz signal given, the features against the reference's (each block and
-//    the whole, within the tolerance); with our resampler, reported.
+// 1. features: the level gain; from Python's 16 kHz signal, the features against the reference's (each block and the
+//    whole, within the tolerance); from our resampler's, reported.
 // 2. networks on the reference features: the probabilities of every model, each expert's router and their mean.
-// 3. hits: decode of (2); the stage on Python's 16 kHz signal (the same hits, a velocity at most one step of its
-//    rounding away); transcribe() as shipped (our resampler; agreement reported).
+// 3. hits: decode of (2); the stage step by step on Python's 16 kHz signal (the same hits, a velocity at most one step
+//    of its rounding away); transcribe() as shipped, with our resampler (at least 95% of the hits in common).
 //
 // Exit status 0 when every compared tensor is within --tol relative L2 and the hits of (3) agree as said.
 
@@ -171,8 +171,12 @@ RefHits loadHits(const std::string& dir)
     return h;
 }
 
-/** Exact: same list, element for element (onset/offset bit for bit, velocity as float). */
-bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, const RefHits& ref, bool required)
+/**
+ * The hits against the reference's. exact: the same list, element for element (onset / offset bit for bit, velocity as
+ * float) on the CPU; on a GPU at least 98% of the (key, onset) pairs in common. Not exact (the stage with our
+ * resampler, a stand-in for the reference's, which moves 1-2% of the hits): at least 95% in common.
+ */
+bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, const RefHits& ref, bool exact_wanted)
 {
     size_t exact = 0;
     long first_bad = -1;
@@ -209,9 +213,15 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
 
     const bool ok = exact == ours.size() && exact == ref.on.size();
     const double agree = static_cast<double>(common) / std::max<size_t>(1, std::max(ours.size(), ref.on.size()));
+    const bool list_wanted = exact_wanted && !g_gpu;
+    const double need = exact_wanted ? 0.98 : 0.95;
+    const bool pass = list_wanted ? ok : agree >= need;
+    g_fail += pass ? 0 : 1;
 
-    if (required) {
-        g_fail += (g_gpu ? agree >= 0.98 : ok) ? 0 : 1;
+    std::string verdict = "exact";
+
+    if (!ok) {
+        verdict = list_wanted ? "MISMATCH" : format("%s %.0f%% in common", pass ? "ok: >=" : "FAIL: <", 100.0 * need);
     }
 
     std::printf("  %-18s ours %zu, ref %zu, identical in order %zu; "
@@ -223,9 +233,7 @@ bool compareHits(const std::string& name, const std::vector<DrumHit>& ours, cons
                 common,
                 100.0 * common / std::max<size_t>(1, ref.on.size()),
                 vel_eq,
-                ok ? "exact"
-                   : (required ? (g_gpu ? (agree >= 0.98 ? "ok (GPU: >= 98%)" : "FAIL (GPU: < 98%)") : "MISMATCH")
-                               : "(reported)"));
+                verdict.c_str());
 
     if (!ok && first_bad >= 0) {
         const auto& h = ours[first_bad];
@@ -290,21 +298,6 @@ void compareHitsRounded(const std::string& name, const std::vector<DrumHit>& our
                 ok ? "ok" : "FAIL");
 }
 
-void printTiming(const DrumTiming& t, double total)
-{
-    std::printf(
-        "    time: total %.0f ms = embed %.0f + trunk %.0f + cq %.0f + adapter %.0f + host GRU %.0f (+ %.0f other); "
-        "compute buffer %.0f MB\n",
-        total,
-        t.embed,
-        t.trunk,
-        t.cq,
-        t.adapter,
-        t.host_gru,
-        total - t.embed - t.trunk - t.cq - t.adapter - t.host_gru,
-        t.compute_bytes / 1e6);
-}
-
 double msSince(std::chrono::steady_clock::time_point t0)
 {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -316,7 +309,7 @@ int main(int argc, char** argv)
     if (argc < 3) {
         std::fprintf(stderr,
                      "usage: %s MODEL.gguf REFS/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] "
-                     "[--skip features,nets,e2e]\n",
+                     "[--skip features,nets,e2e] [--cq-chunk FRAMES] [--poll P]\n",
                      argv[0]);
         return 2;
     }
@@ -348,20 +341,19 @@ int main(int argc, char** argv)
                     g_gpu ? ", hits: >= 98% in common" : ", hits: exact");
 
         ModelFile mf(model, be.get());
-        std::printf("weights: %.1f MB\n", mf.bytes() / 1e6);
-        DrumTranscriber dt(mf, be);
 
-        if (arg(argc, argv, "--cq-chunk", "")[0] != '\0') {
-            // force / disable the windowed cq branch
-            dt.nets().setCqChunk(std::stoi(arg(argc, argv, "--cq-chunk", "0")));
-        }
+        // the stage's three parts, to compare each with the reference's, and the stage itself; --cq-chunk forces or
+        // disables (0) the windowed cq branch of the networks compared here
+        const std::string cq_chunk = arg(argc, argv, "--cq-chunk", "");
+        const DrumFeatures features(mf);
+        const DrumNets nets(mf, be, cq_chunk.empty() ? DrumNets::CQ_CHUNK_AUTO : std::stoi(cq_chunk));
+        const DrumDecoder decoder(mf);
+        const DrumTranscriber dt(mf, be);
 
-        std::printf(
-            "cq branch: %s\n",
-            dt.nets().cqChunk() > 0
-                ? format("windows of %d frames above %d frames", dt.nets().cqChunk(), dt.nets().cqChunk() * 3 / 2)
-                      .c_str()
-                : "one graph");
+        std::printf("cq branch: %s\n",
+                    nets.cqChunk() > 0
+                        ? format("windows of %d frames above %d frames", nets.cqChunk(), nets.cqChunk() * 3 / 2).c_str()
+                        : "one graph");
 
         const auto x44 = npy::load(dir + "/x44.npy").f32();
         const auto x16ref_d = npy::load(dir + "/x16.npy");
@@ -372,7 +364,7 @@ int main(int argc, char** argv)
 
         // ---- 1. features
         if (skip.find("features") == std::string::npos) {
-            std::printf("features (Python's 16 kHz signal given):\n");
+            std::printf("features (from Python's 16 kHz signal):\n");
             const double gain = DrumFeatures::levelGain(x44.data(), x44.size());
             const double gref = npy::load(dir + "/gain.npy").data[0];
             const double gd = std::abs(gain - gref) / gref;
@@ -380,9 +372,10 @@ int main(int argc, char** argv)
             std::printf(
                 "  %-18s ours %.17g ref %.17g (rel %.2e)  %s\n", "gain", gain, gref, gd, gd <= 1e-15 ? "ok" : "FAIL");
 
+            const auto x = DrumFeatures::normalise(x44.data(), x44.size());
             int T = 0;
             auto t0 = std::chrono::steady_clock::now();
-            const auto f = dt.features().compute(x44.data(), x44.size(), T, &x16ref, be.threads());
+            const auto f = features.compute(x.data(), x.size(), x16ref.data(), x16ref.size(), T, be.threads());
             const double ms = msSince(t0);
 
             if (T != Tref) {
@@ -394,16 +387,9 @@ int main(int argc, char** argv)
 
             std::printf("    (%.0f ms)\n", ms);
 
-            // the 16 kHz signal the features make themselves: the level-normalised signal through dtt::resample
-            std::printf("features (our resampler):\n");
-            const float g32 = static_cast<float>(gain);
-            std::vector<float> x(x44.size());
-
-            for (size_t i = 0; i < x.size(); i++) {
-                x[i] = x44[i] * g32;
-            }
-
-            const auto x16 = resample(x.data(), x.size(), 44100, 16000, be.threads());
+            // the 16 kHz signal the stage makes itself: the level-normalised signal through dtt::resample
+            std::printf("features (from our resampler's 16 kHz signal):\n");
+            const auto x16 = resample(x.data(), x.size(), 44100, DrumFeatures::SR16, be.threads());
 
             if (x16.size() == x16ref.size()) {
                 double ma, rm;
@@ -420,11 +406,13 @@ int main(int argc, char** argv)
 
             int T2 = 0;
             t0 = std::chrono::steady_clock::now();
-            const auto f2 = dt.features().compute(x44.data(), x44.size(), T2, nullptr, be.threads());
+            const auto f2 = features.compute(x.data(), x.size(), x16.data(), x16.size(), T2, be.threads());
             const double ms2 = msSince(t0);
 
             if (T2 == Tref) {
                 reportFeatures(f2, feats_ref, T2, false);
+            } else {
+                std::printf("  T: ours %d ref %d  (not compared)\n", T2, Tref);
             }
 
             std::printf("    (%.0f ms; %d threads)\n", ms2, be.threads());
@@ -435,10 +423,9 @@ int main(int argc, char** argv)
 
         if (skip.find("nets") == std::string::npos) {
             std::printf("networks (reference features):\n");
-            DrumTiming tm;
             const auto fr = feats_ref.f32();
             const auto t0 = std::chrono::steady_clock::now();
-            P = dt.nets().run(fr.data(), Tref, true, &tm);
+            P = nets.run(fr.data(), Tref, true);
             const double ms = msSince(t0);
 
             for (auto& [k, v]: std::vector<std::pair<std::string, const std::vector<float>*>> {{"kit", &P.kit},
@@ -454,6 +441,7 @@ int main(int argc, char** argv)
                 const std::string name = format("ex%zu_router", i);
 
                 if (!exists(dir + "/" + name + ".npy")) {
+                    std::printf("  %-18s no reference in this fixture: not compared\n", name.c_str());
                     continue;
                 }
 
@@ -478,8 +466,7 @@ int main(int argc, char** argv)
                         rref,
                         rd,
                         rd <= g_tol ? "ok" : "FAIL");
-            std::printf("    (on the reference features, every model)\n");
-            printTiming(tm, ms);
+            std::printf("    (on the reference features, every model: %.0f ms)\n", ms);
         }
 
         // ---- 3. hits
@@ -489,22 +476,23 @@ int main(int argc, char** argv)
 
             if (!P.drum.empty()) {
                 std::string m;
-                const auto h = dt.decoder().decode(P, m);
+                const auto h = decoder.decode(P, m);
                 compareHits("decode(P)", h, ref, true);
             }
 
             {
                 // the stage step by step on Python's 16 kHz signal
+                const auto x = DrumFeatures::normalise(x44.data(), x44.size());
                 int T = 0;
-                const auto f = dt.features().compute(x44.data(), x44.size(), T, &x16ref, be.threads());
-                const DrumProbs Pf = dt.nets().run(f.data(), T, false);
+                const auto f = features.compute(x.data(), x.size(), x16ref.data(), x16ref.size(), T, be.threads());
+                const DrumProbs Pf = nets.run(f.data(), T, false);
                 std::string m;
-                const auto h = dt.decoder().decode(Pf, m);
+                const auto h = decoder.decode(Pf, m);
 
                 if (g_gpu) {
-                    compareHits("transcribe(x16 in)", h, ref, true);
+                    compareHits("steps (x16 given)", h, ref, true);
                 } else {
-                    compareHitsRounded("transcribe(x16 in)", h, ref);
+                    compareHitsRounded("steps (x16 given)", h, ref);
                 }
 
                 std::printf("    router %.9f -> %s\n", Pf.router, m.c_str());
@@ -524,19 +512,7 @@ int main(int argc, char** argv)
                             ok ? "ok" : "FAIL");
             }
 
-            {
-                // the pipeline's overload: its own 16 kHz signal of the same audio
-                // (here dtt::resample of x44, unscaled)
-                const auto a16 = resample(x44.data(), x44.size(), 44100, 16000, be.threads());
-                DrumInfo i3;
-                const auto t0 = std::chrono::steady_clock::now();
-                const auto h3 = dt.transcribe(x44.data(), x44.size(), a16.data(), a16.size(), &i3);
-                const double ms = msSince(t0);
-                compareHits("transcribe(+16k)", h3, ref, false);
-                std::printf(
-                    "    router %.6f -> %s  (%.0f ms; the 16 kHz signal given)\n", i3.router, i3.model.c_str(), ms);
-            }
-
+            // the stage as the pipeline calls it: our resampler in place of the reference's
             DrumInfo info2;
             const auto t0 = std::chrono::steady_clock::now();
             const auto h2 = dt.transcribe(x44.data(), x44.size(), &info2);

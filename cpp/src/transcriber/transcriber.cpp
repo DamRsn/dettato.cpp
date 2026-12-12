@@ -67,21 +67,6 @@ std::vector<float> Transcriber::taper(int Fw) const
     return w;
 }
 
-Maps Transcriber::run(const float* audio,
-                      size_t n,
-                      double hop_frac,
-                      TapSink* sink,
-                      unsigned tap_mask,
-                      const std::function<bool(float)>& progress)
-{
-    RunOptions o;
-    o.hop_frac = hop_frac;
-    o.sink = sink;
-    o.tap_mask = tap_mask;
-    o.progress = progress;
-    return run(audio, n, o);
-}
-
 Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
 {
     TapSink* sink = o.sink;

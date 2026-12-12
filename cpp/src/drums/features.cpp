@@ -8,7 +8,6 @@
 #include <ggml.h>
 
 #include "common.hpp"
-#include "dsp/resample.hpp"
 #include "model_file.hpp"
 #include "pocketfft_hdronly.h"
 
@@ -125,9 +124,9 @@ DrumFeatures::DrumFeatures(const ModelFile& mf, const std::string& p)
     mFloor = mf.f32(p + ".log_floor");
     mLevelDbfs = mf.f32(p + ".level_dbfs");
     const int cq_nfft = static_cast<int>(mf.u32(p + ".cq_nfft"));
-    mLo = makeSpec(mf, p, "lo", 512, mSr16 / 100);
+    mLo = makeSpec(mf, p, "lo", 512, SR16 / 100);
     mHi = makeSpec(mf, p, "hi", 1411, mSr / 100);
-    mCq = makeSpec(mf, p, "cq", cq_nfft, mSr16 / 100);
+    mCq = makeSpec(mf, p, "cq", cq_nfft, SR16 / 100);
 }
 
 DrumFeatures::~DrumFeatures() = default;
@@ -201,13 +200,8 @@ void DrumFeatures::logspec(
     });
 }
 
-std::vector<float>
-    DrumFeatures::compute(const float* x44, size_t n, int& T, const std::vector<float>* x16_in, int threads) const
+std::vector<float> DrumFeatures::normalise(const float* x44, size_t n)
 {
-    if (threads <= 0) {
-        threads = defaultThreadCount();
-    }
-
     // x44 * gain with a Python float: numpy does it in float32 (the scalar cast to float32)
     const float g32 = static_cast<float>(levelGain(x44, n));
     std::vector<float> x(n);
@@ -216,15 +210,16 @@ std::vector<float>
         x[i] = x44[i] * g32;
     }
 
-    std::vector<float> x16_own;
-    const std::vector<float>* x16 = x16_in;
+    return x;
+}
 
-    if (x16 == nullptr) {
-        x16_own = resample(x.data(), n, mSr, mSr16, threads);
-        x16 = &x16_own;
+std::vector<float>
+    DrumFeatures::compute(const float* x, size_t n, const float* x16, size_t n16, int& T, int threads) const
+{
+    if (threads <= 0) {
+        threads = defaultThreadCount();
     }
 
-    const size_t n16 = x16->size();
     const int f_lo = static_cast<int>(1 + n16 / mLo.hop), f_hi = static_cast<int>(1 + n / mHi.hop);
     const int f_cq = static_cast<int>(1 + n16 / mCq.hop);
     T = std::min({static_cast<int>(n16 / 160), f_lo, f_hi, f_cq});
@@ -232,9 +227,9 @@ std::vector<float>
 
     const int C = bands();
     std::vector<float> feats(static_cast<size_t>(T) * C);
-    logspec(x16->data(), n16, T, mLo, feats.data(), C, threads);
-    logspec(x.data(), n, T, mHi, feats.data() + mLo.bands, C, threads);
-    logspec(x16->data(), n16, T, mCq, feats.data() + mLo.bands + mHi.bands, C, threads);
+    logspec(x16, n16, T, mLo, feats.data(), C, threads);
+    logspec(x, n, T, mHi, feats.data() + mLo.bands, C, threads);
+    logspec(x16, n16, T, mCq, feats.data() + mLo.bands + mHi.bands, C, threads);
 
     // features() returns float16; probabilities() casts back to float32
     std::vector<ggml_fp16_t> h(feats.size());

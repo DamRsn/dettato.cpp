@@ -490,14 +490,4 @@ void NoteNet::hidden(std::vector<float>& out) const
     readTensor(mG->hidden, out);
 }
 
-size_t NoteNet::computeBytes() const
-{
-    return mG ? mG->g->computeBytes() : 0;
-}
-
-int NoteNet::nodes() const
-{
-    return mG ? mG->g->nodes() : 0;
-}
-
 } // namespace dtt

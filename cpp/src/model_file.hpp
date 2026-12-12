@@ -38,8 +38,6 @@ public:
     std::string str(const std::string& key) const;
     std::vector<int32_t> i32s(const std::string& key) const;
 
-    size_t bytes() const { return mBytes; }
-
 private:
     int64_t keyId(const std::string& key) const;
 
@@ -47,7 +45,6 @@ private:
     ggml_context* mCtx = nullptr;
     ggml_backend_buffer_t mBuffer = nullptr;
     std::unordered_map<std::string, ggml_tensor*> mTensors;
-    size_t mBytes = 0;
 };
 
 } // namespace dtt

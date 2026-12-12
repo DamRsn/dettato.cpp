@@ -72,11 +72,8 @@ public:
     ~Transcriber();
 
     double hop() const { return mHop; }
-    const DecodeParams& params() const { return mParams; }
-    float v2Threshold() const { return mV2Th; }
     int channels() const { return mNet->channels(); }
     LaneNet& net() { return *mNet; }
-    const Hcqt& hcqt() const { return mHcqt; }
 
     struct Layout {
         long W = 0;
@@ -93,19 +90,11 @@ public:
     /** The Hann taper over a window's frames (np.hanning(Fw + 2)[1:-1], float32). */
     std::vector<float> taper(int Fw) const;
 
-    /**
-     * Every window of the recording through the network -> the maps. The taps in tap_mask (bits 1 << TapSink::HIDDEN,
-     * 1 << TapSink::STEM; each must have been enabled at construction) go to sink window by window.
-     * progress(fraction) returning false cancels (the call then throws Cancelled).
-     */
-    Maps run(const float* audio,
-             size_t n,
-             double hop_frac,
-             TapSink* sink,
-             unsigned tap_mask,
-             const std::function<bool(float)>& progress = {});
     struct RunOptions {
         double hop_frac = 0.25;
+
+        /** The taps in tap_mask (bits 1 << TapSink::HIDDEN, 1 << TapSink::STEM; each must have been enabled at
+         *  construction) go to sink window by window. */
         TapSink* sink = nullptr;
         unsigned tap_mask = 0;
 
@@ -116,16 +105,13 @@ public:
 
         /** Run only the windows i of layout(n, hop_frac) with (*only)[i] != 0 (the others contribute nothing). */
         const std::vector<char>* only = nullptr;
+
+        /** progress(fraction) returning false cancels (run() then throws Cancelled). */
         std::function<bool(float)> progress;
     };
 
+    /** Every window of the recording through the network -> the maps. */
     Maps run(const float* audio, size_t n, const RunOptions& o);
-
-    Maps run(
-        const float* audio, size_t n, double hop_frac, TapSink* sink, const std::function<bool(float)>& progress = {})
-    {
-        return run(audio, n, hop_frac, sink, (mTaps.hidden ? 1u << TapSink::HIDDEN : 0u), progress);
-    }
 
     /** Both voices decoded, sorted by (onset, offset, pitch). */
     std::vector<TranscribedNote> notes(const Maps& maps) const;

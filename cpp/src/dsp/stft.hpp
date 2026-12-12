@@ -16,7 +16,6 @@ public:
     PowerStft(int n_fft, int hop, std::vector<float> window);
 
     int bins() const { return mNfft / 2 + 1; }
-    int nfft() const { return mNfft; }
 
     /** out: n_frames rows of bins() floats. */
     void compute(const float* x, size_t n, int n_frames, float* out) const;

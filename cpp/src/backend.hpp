@@ -63,9 +63,6 @@ public:
      */
     static size_t deviceCount();
 
-    /** Lists ggml's devices, one per line, with their indices. */
-    static std::string listDevices();
-
 private:
     ggml_backend_t mBackend = nullptr;
     mutable int mBcast3 = -1; // matmulBroadcastsDim3(), probed once

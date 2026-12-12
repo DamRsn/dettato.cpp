@@ -100,24 +100,14 @@ public:
                              const GroupFeatures& f,
                              const std::function<bool(float)>& progress = {}) const;
 
-    /** decode.py's decode: the notes of f in tracks, each with its instrument (an index into names()). */
+    /** decode.py's decode: the notes of f in tracks, each with its instrument (an index into the model's table). */
     NoteGroups decode(const GroupFeatures& f, const GroupPredictions& P) const;
 
     /** Grouper._tracks: the decoded groups as tracks, largest first; times are multiplied by r. */
     std::vector<GroupTrack> tracks(const GroupFeatures& f, NoteGroups groups, double r) const;
 
-    const GroupFront& front() const { return *mFront; }
     /** Frees the network's compute buffer (it is rebuilt by the next predict()). */
     void release();
-    const NoteNet& net() const { return *mNet; }
-    NoteNet& net() { return *mNet; }
-    int instruments() const { return static_cast<int>(mNames.size()); }
-    const std::vector<std::string>& names() const { return mNames; }
-    const std::vector<int>& programs() const { return mPrograms; }
-    const GroupDecodeParams& decodeParams() const { return mDec; }
-    double windowS() const { return mWindowS; }
-    double windowHop() const { return mWindowHop; }
-    int maxNotes() const { return mMaxNotes; }
 
 private:
     const Backend& mBe;

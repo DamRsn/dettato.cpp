@@ -71,16 +71,6 @@ void StaticGraph::compute() const
     mBe.compute(mGraph);
 }
 
-size_t StaticGraph::computeBytes() const
-{
-    return mAlloc != nullptr ? ggml_gallocr_get_buffer_size(mAlloc, 0) : 0;
-}
-
-int StaticGraph::nodes() const
-{
-    return ggml_graph_n_nodes(mGraph);
-}
-
 ggml_tensor* linear(ggml_context* ctx, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x)
 {
     ggml_tensor* y = ggml_mul_mat(ctx, w, x);

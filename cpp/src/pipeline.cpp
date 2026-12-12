@@ -459,8 +459,8 @@ std::expected<Transcription, Error>
         lap("tuning check (+ retune)");
 
         // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
-        //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the same average
-        //    the grouper's own pass would give.
+        //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the average over
+        //    the windows every 4 s, which the grouper's features read.
         auto ev_sink = I.rep->makeSink();
         auto gr_sink = I.gr->makeStoreSink();
         FanOutSink fan({ev_sink.get(), gr_sink.get()});

@@ -68,12 +68,11 @@ struct DecodeThresholds {
  *   If t = e_fr (only in case (1)), e_fr - 1 >= t0 + 1 has run false while fr_v[e_fr] < fr_th,
  *   so fr_v[e_fr - 1] >= fr_th.
  *
- * Hence, with every interval widened by a margin of m frames (default 0: the bounds above are exact; EvidenceRepairer
- * counts the notes the store misses and logs a warning on any):
- *   candA(t)    = an onset peak of either voice in [t - 1 - m, t + 1 + m]                   -> keep H[t] and cs[t]
- *   candLast(u) = for some voice v: (on_v >= th_v or fr_v >= fr_th somewhere in [u - 1 - m, u + 1 + m]) and
- *                 (an offset peak in [u - m, u + 2 + m], or an onset peak in [u - 1 - m, u + 2 + m],
- *                  or run[e] for an e in [u + 1 - m, u + 2 + m], or u >= T - 2 - m)         -> keep cs[u + 1]
+ * Hence (the bounds above are exact; EvidenceRepairer counts the notes the store misses and logs a warning on any):
+ *   candA(t)    = an onset peak of either voice in [t - 1, t + 1]                           -> keep H[t] and cs[t]
+ *   candLast(u) = for some voice v: (on_v >= th_v or fr_v >= fr_th somewhere in [u - 1, u + 1]) and
+ *                 (an offset peak in [u, u + 2], or an onset peak in [u - 1, u + 2],
+ *                  or run[e] for an e in [u + 1, u + 2], or u >= T - 2)                     -> keep cs[u + 1]
  * Frames outside [0, T) have no peaks, no run and nothing above threshold.
  *
  * Memory: the ring (the frames a batch of windows spans beyond the finalised ones, ~500 frames x 88 x 368 floats for
@@ -83,8 +82,7 @@ struct DecodeThresholds {
 class HiddenStore final : public TapSink
 {
 public:
-    /** threads: for the accumulation (0: half the hardware threads, at most 8). */
-    explicit HiddenStore(const DecodeThresholds& th, int margin = 0, int threads = 0);
+    explicit HiddenStore(const DecodeThresholds& th);
     ~HiddenStore() override;
 
     void window(int tap, int g0, int a, int b, const float* w, const float* data, int C, int L, int Fw) override;
@@ -93,26 +91,12 @@ public:
     /** True after the final framesFinal call (t1 = maps.T). */
     bool complete() const { return mDone; }
     int channels() const { return mC; }
-    int frames() const { return mT; }
 
     /** H[t, l], normalised; nullptr where not kept. */
     const float* hidden(int t, int l) const;
 
     /** cs[t, l] = float32(sum_{t' < t} H[t', l]) as torch.cumsum gives it; nullptr where not kept. */
     const float* prefix(int t, int l) const;
-
-    struct Stats {
-        size_t ring_frames = 0; // peak ring capacity (frames) for the accumulation
-        size_t ring_bytes = 0;
-        size_t n_hidden = 0; // kept H vectors
-        size_t n_prefix = 0; // kept cs vectors
-        size_t store_bytes = 0; // the kept vectors + their indices
-        size_t sums_bytes = 0; // the per-lane float64 running sums and the per-frame flags
-        double accum_s = 0; // time spent in window()
-        double final_s = 0; // time spent in framesFinal()
-    };
-
-    Stats stats() const;
 
 private:
     struct Lane {
@@ -132,14 +116,12 @@ private:
     uint8_t flag(int t, int l) const;
 
     DecodeThresholds mTh;
-    int mM;
-    int mThreads = 1;
+    int mThreads = 1; // for the accumulation: half the hardware threads, at most 8
     int mC = 0, mL = 0, mT = -1;
 
     // ring of not-yet-final frames [mBase, mTouched)
     std::vector<float> mRing;
     int mR = 0, mBase = 0, mTouched = 0;
-    size_t mRingPeak = 0;
 
     // per frame and lane, for voice 1 / 2: onset peak, offset peak, on >= th or fr >= fr_th, fr < fr_th
     std::vector<uint8_t> mFlags;
@@ -152,7 +134,6 @@ private:
     std::vector<float> mH; // one normalised frame (L, C)
     std::vector<float> mCs; // one cs vector
     bool mDone = false;
-    double mAccumS = 0, mFinalS = 0;
 };
 
 } // namespace dtt::ev

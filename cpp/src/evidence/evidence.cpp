@@ -1,7 +1,6 @@
 #include "evidence/evidence.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <map>
 
 #include "common.hpp"
@@ -41,10 +40,6 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
                                                    RepairInfo* info) const
 {
     using namespace ev;
-    using clk = std::chrono::steady_clock;
-    auto secs = [](clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); };
-    const auto t_ev = clk::now();
-    mTiming = Timing {};
     auto* hs = dynamic_cast<HiddenStore*>(&sink);
     DTT_CHECK(hs != nullptr, "repair() needs the sink from makeSink()");
 
@@ -52,7 +47,6 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
     const auto sp = noteSpans(notes, maps.T);
     const auto mapf = mapEvidence(maps, sp);
     const Gathered g = gatherHidden(*hs, sp);
-    mLastMisses = g.misses;
 
     if (g.misses > 0) {
         logMessage(LogLevel::Warn,
@@ -60,7 +54,6 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
     }
 
     const auto ev = assembleEvidence(mapf, g);
-    mTiming.evidence_s = secs(t_ev);
 
     // the repairer's notes, sorted, and 8 s windows of them
     std::vector<InNote> k;
@@ -104,15 +97,10 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
                         evw.data() + static_cast<size_t>(j) * N_EV);
         }
 
-        auto t = clk::now();
         mNet->run(n, pitch.data(), vel.data(), on.data(), dur.data(), evw.data(), logits);
-        mTiming.net_s += secs(t);
-        t = clk::now();
         candidates(logits.data(), n, pitch.data(), on.data(), dur.data(), *mNet, cands[wi]);
-        mTiming.post_s += secs(t);
     }
 
-    const auto t_ap = clk::now();
     Edits e(k.size());
 
     for (size_t i = 0; i < wins.size(); i++) {
@@ -120,10 +108,8 @@ std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,
     }
 
     RepairInfo tmp;
-    auto out =
-        applyEdits(k, e, static_cast<double>(mKeepTh), static_cast<double>(mInsertTh), info != nullptr ? info : &tmp);
-    mTiming.post_s += secs(t_ap);
-    return out;
+    return applyEdits(
+        k, e, static_cast<double>(mKeepTh), static_cast<double>(mInsertTh), info != nullptr ? info : &tmp);
 }
 
 } // namespace dtt

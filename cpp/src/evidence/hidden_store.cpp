@@ -1,7 +1,6 @@
 #include "evidence/hidden_store.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <thread>
 
@@ -46,19 +45,13 @@ namespace
             t.join();
         }
     }
-
-    double seconds(std::chrono::steady_clock::time_point t0)
-    {
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    }
 } // namespace
 
-HiddenStore::HiddenStore(const DecodeThresholds& th, int margin, int threads)
+HiddenStore::HiddenStore(const DecodeThresholds& th)
     : mTh(th)
-    , mM(margin)
 {
     const int hw = static_cast<int>(std::thread::hardware_concurrency());
-    mThreads = threads > 0 ? threads : std::clamp(hw / 2, 1, 8);
+    mThreads = std::clamp(hw / 2, 1, 8);
 }
 
 HiddenStore::~HiddenStore() = default;
@@ -79,7 +72,6 @@ void HiddenStore::ensureRing(int upto)
 
     mRing.swap(ring);
     mR = R;
-    mRingPeak = std::max(mRingPeak, static_cast<size_t>(mR));
 }
 
 void HiddenStore::window(int tap, int g0, int a, int b, const float* w, const float* data, int C, int L, int /*Fw*/)
@@ -87,8 +79,6 @@ void HiddenStore::window(int tap, int g0, int a, int b, const float* w, const fl
     if (tap != HIDDEN || b <= a) {
         return;
     }
-
-    const auto t_start = std::chrono::steady_clock::now();
 
     if (mC == 0) {
         mC = C;
@@ -117,8 +107,6 @@ void HiddenStore::window(int tap, int g0, int a, int b, const float* w, const fl
             }
         }
     });
-
-    mAccumS += seconds(t_start);
 }
 
 uint8_t HiddenStore::flag(int t, int l) const
@@ -165,7 +153,7 @@ void HiddenStore::computeFlags(int upto, const Maps& maps)
 
 bool HiddenStore::candA(int t, int l) const
 {
-    for (int s = t - 1 - mM; s <= t + 1 + mM; s++) {
+    for (int s = t - 1; s <= t + 1; s++) {
         if (flag(s, l) & (PON | PON << 1)) {
             return true;
         }
@@ -195,7 +183,7 @@ bool HiddenStore::candLast(int u, int l) const
         const uint8_t pon = PON << v, poff = POFF << v, hot = HOT << v;
         bool in_note = false;
 
-        for (int s = u - 1 - mM; s <= u + 1 + mM && !in_note; s++) {
+        for (int s = u - 1; s <= u + 1 && !in_note; s++) {
             in_note = (flag(s, l) & hot) != 0;
         }
 
@@ -203,14 +191,14 @@ bool HiddenStore::candLast(int u, int l) const
             continue;
         }
 
-        if (u >= mT - 2 - mM) {
+        if (u >= mT - 2) {
             return true;
         }
 
-        for (int s = u - 1 - mM; s <= u + 2 + mM; s++) {
+        for (int s = u - 1; s <= u + 2; s++) {
             const uint8_t f = flag(s, l);
 
-            if ((f & pon) || (s >= u - mM && (f & poff)) || (s >= u + 1 - mM && run(s, l, v))) {
+            if ((f & pon) || (s >= u && (f & poff)) || (s >= u + 1 && run(s, l, v))) {
                 return true;
             }
         }
@@ -279,8 +267,6 @@ void HiddenStore::framesFinal(int /*t0*/, int t1, const Maps& maps, const std::v
         return; // no hidden tap was delivered
     }
 
-    const auto t_start = std::chrono::steady_clock::now();
-
     if (mT < 0) {
         mT = maps.T;
         mFlags.assign(static_cast<size_t>(mT) * mL, 0);
@@ -290,8 +276,8 @@ void HiddenStore::framesFinal(int /*t0*/, int t1, const Maps& maps, const std::v
     const bool last = t1 >= mT;
     computeFlags(last ? mT : t1 - 1, maps);
 
-    // frame t reads the flags of frames up to t + 2 + m (run: + 1), flagged up to t1 - 2
-    const int upto = last ? mT : std::max(mBase, t1 - 4 - mM);
+    // frame t reads the flags of frames up to t + 2 (run: + 1), flagged up to t1 - 2
+    const int upto = last ? mT : std::max(mBase, t1 - 4);
 
     for (int t = mBase; t < upto; t++) {
         process(t, wsum);
@@ -322,8 +308,6 @@ void HiddenStore::framesFinal(int /*t0*/, int t1, const Maps& maps, const std::v
         std::vector<float>().swap(mRing);
         mR = 0;
     }
-
-    mFinalS += seconds(t_start);
 }
 
 const float* HiddenStore::find(const std::vector<int>& ts, const std::vector<uint32_t>& is, int t) const
@@ -346,26 +330,6 @@ const float* HiddenStore::hidden(int t, int l) const
 const float* HiddenStore::prefix(int t, int l) const
 {
     return (l < 0 || l >= mL) ? nullptr : find(mLanes[l].p_t, mLanes[l].p_i, t);
-}
-
-HiddenStore::Stats HiddenStore::stats() const
-{
-    Stats s;
-    s.ring_frames = mRingPeak;
-    s.ring_bytes = mRingPeak * static_cast<size_t>(mL) * mC * sizeof(float);
-
-    for (const Lane& ln: mLanes) {
-        s.n_hidden += ln.h_t.size();
-        s.n_prefix += ln.p_t.size();
-        s.store_bytes += (ln.h_t.capacity() + ln.p_t.capacity()) * sizeof(int)
-                         + (ln.h_i.capacity() + ln.p_i.capacity()) * sizeof(uint32_t);
-    }
-
-    s.store_bytes += mPool.size() * POOL_CHUNK * mC * sizeof(float);
-    s.sums_bytes = mSum.size() * sizeof(double) + mFlags.size() + mH.size() * sizeof(float);
-    s.accum_s = mAccumS;
-    s.final_s = mFinalS;
-    return s;
 }
 
 } // namespace dtt::ev

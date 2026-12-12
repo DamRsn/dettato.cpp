@@ -179,19 +179,4 @@ bool Backend::matmulBroadcastsDim3() const
     return mBcast3 == 1;
 }
 
-std::string Backend::listDevices()
-{
-    std::string s;
-
-    for (size_t i = 0; i < deviceCount(); i++) {
-        ggml_backend_dev_t d = ggml_backend_dev_get(i);
-        size_t free = 0, total = 0;
-        ggml_backend_dev_memory(d, &free, &total);
-        s += format(
-            "%2zu  %-10s %-40s %6.2f GB\n", i, ggml_backend_dev_name(d), ggml_backend_dev_description(d), total / 1e9);
-    }
-
-    return s;
-}
-
 } // namespace dtt

@@ -64,16 +64,6 @@ public:
     const std::vector<float>& drExp() const { return mDrExp; }
     int maxWindow() const { return mMaxWin; }
 
-    struct Stats {
-        int builds = 0;
-        double build_s = 0, features_s = 0, compute_s = 0;
-        size_t compute_bytes_max = 0;
-        int nodes_max = 0;
-    };
-
-    const Stats& stats() const { return mStats; }
-    void resetStats() { mStats = Stats {}; }
-
 private:
     struct Graph;
     void build(int Np);
@@ -88,7 +78,6 @@ private:
     std::unique_ptr<W> mW;
     std::unique_ptr<Graph> mG;
     int mQChunk = Q_CHUNK;
-    Stats mStats;
 
     // host input buffers
     std::vector<float> mInEmb, mInCf, mInEv, mInC, mInS, mInMask;

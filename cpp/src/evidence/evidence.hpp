@@ -29,10 +29,10 @@ namespace ev
 }
 
 /**
- * Stage 2: the evidence repairer (dettato/evidence). Usage, after the transcriber's first pass:
+ * Stage 2: the evidence repairer (dettato/evidence). Usage, with the transcriber pass it reads:
  *
  *     auto sink = rep.makeSink();
- *     Maps m = tr.run(audio, n, 0.25, sink.get(), 1u << TapSink::HIDDEN);
+ *     Maps m = tr.run(audio, n, options); // options: sink = sink.get(), the hidden tap
  *     auto tn = tr.notes(m);
  *     auto out = rep.repair(m, tn, *sink, &info);
  */
@@ -46,30 +46,19 @@ public:
     EvidenceRepairer& operator=(const EvidenceRepairer&) = delete;
 
     /**
-     * The TapSink to pass to Transcriber::run for pass 1 (hop_frac 0.25, hidden tap). It keeps only the hidden states
-     * the evidence vectors read (see evidence/hidden_store.hpp), not the whole song's.
+     * The TapSink to pass to Transcriber::run (with the hidden tap). It keeps only the hidden states the evidence
+     * vectors read (see evidence/hidden_store.hpp), not the whole song's.
      */
     std::unique_ptr<TapSink> makeSink() const;
 
     /**
      * After that pass: the maps, Transcriber::notes(maps) and the sink -> the repaired notes in the order
      * EvidenceRepairer.apply returns them: the kept transcribed notes in input order (sorted by onset, pitch), then the
-     * insertions in proposal order; times rounded to 1e-4.
+     * insertions in proposal order; times rounded to 1e-4. A note whose hidden states the sink had not kept is read as
+     * zeros and logged as a warning: there are none unless the store's candidate rules are wrong.
      */
     std::vector<RepairedNote>
         repair(const Maps& maps, const std::vector<TranscribedNote>& notes, TapSink& sink, RepairInfo* info) const;
-
-    ev::RepairerNet& net() const { return *mNet; }
-    /** Notes of the last repair() whose hidden vectors the sink had not kept (zeros used); 0 unless the store's
-     *  candidate rules are wrong. repair() logs a warning when there are any. */
-    int lastMisses() const { return mLastMisses; }
-    /** Seconds of the last repair(): evidence (maps + gather + quantisation), the network windows,
-     *  candidates + apply. */
-    struct Timing {
-        double evidence_s = 0, net_s = 0, post_s = 0;
-    };
-
-    const Timing& lastTiming() const { return mTiming; }
 
 private:
     std::unique_ptr<ev::RepairerNet> mNet;
@@ -77,8 +66,6 @@ private:
 
     // stored as float32; no float32 lies between 0.4 / 0.6 and their float32 roundings, so P >= th decides as in Python
     float mKeepTh, mInsertTh;
-    mutable int mLastMisses = 0;
-    mutable Timing mTiming;
 };
 
 } // namespace dtt

@@ -51,7 +51,6 @@ ModelFile::ModelFile(const std::string& path, ggml_backend_t backend)
         ggml_backend_tensor_set(t, tmp.data(), 0, n);
 
         mTensors.emplace(name, t);
-        mBytes += n;
     }
 }
 

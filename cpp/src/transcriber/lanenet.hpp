@@ -34,8 +34,12 @@ public:
         Explicit, // matmul, softmax, matmul
     };
 
-    LaneNet(
-        const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps, Attention mode = Attention::Auto);
+    LaneNet(const ModelFile& mf,
+            const Backend& be,
+            int batch,
+            int frames10,
+            Taps taps,
+            Attention attention = Attention::Auto);
     ~LaneNet();
     LaneNet(const LaneNet&) = delete;
     LaneNet& operator=(const LaneNet&) = delete;
@@ -58,10 +62,6 @@ public:
     void hidden(std::vector<float>& out) const;
     void stem(std::vector<float>& out) const;
 
-    /** Bytes of the compute buffer. */
-    size_t computeBytes() const;
-    int nodes() const;
-
 private:
     struct Block;
     struct Attn;
@@ -75,9 +75,10 @@ private:
     int mBatch, mT10, mT20, mT40, mC, mLanes, mLanesStem, mBins, mInCh, mHeads, mNH, mGruH, mKt;
     ggml_tensor* mPmixS = nullptr; // [K + 1, P * P] lane-shift indicator, see py/convert.py pmix_shift
     bool mFlashAttn = true; // fused attention (ggml_flash_attn_ext), see Attention
-    bool mPmixBroadcast = true; // PitchMix's matmul broadcasts the lane matrices over the batch (dim 3); where the
 
-    // backend cannot (Backend::matmulBroadcastsDim3), they are repeated per window
+    // PitchMix's matmul broadcasts the lane matrices over the batch (dim 3); where the backend cannot
+    // (Backend::matmulBroadcastsDim3), they are repeated per window
+    bool mPmixBroadcast = true;
 
     ggml_context* mCtx = nullptr;
     ggml_cgraph* mGraph = nullptr;

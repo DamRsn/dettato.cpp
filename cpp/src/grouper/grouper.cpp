@@ -463,7 +463,7 @@ namespace
         return g;
     }
 
-    /** assign_slots' second half + gather's 12 scalars, from pass 2's maps. */
+    /** assign_slots' second half + gather's 12 scalars, from the hop-0.5 maps. */
     void metaFromMaps(GroupFeatures& out,
                       const NotePlan& g,
                       const std::vector<std::array<double, 3>>& notes,
@@ -665,16 +665,16 @@ namespace
 #endif
 
     /**
-     * Pass 1's taps, kept for the grouper (Grouper::makeStoreSink).
+     * The taps of the transcriber pass, kept for the grouper (Grouper::makeStoreSink).
      *
      * Of every window it sees, it uses only the ones a hop-0.5 pass runs (start a multiple of half a window: g0 a
      * multiple of Fw / 2), with its own weight sum over them, and accumulates per (frame, lane) exactly like GatherSink
-     * (all lanes, while the frame is in flight, as float16 bits). When pass 1 reports frames final, they are divided by
-     * the float16 weight sum, and from the final maps a candidate set is kept: H at (t, lane) when an onset of either
-     * voice (>= on_th) lies within [t - SPAN_CAP + 1 - delta, t + delta] at that lane and either an onset lies within
-     * the stem reach or a frame probability >= fr_th lies within [t - delta, t + delta]; S at (t, lane) when an onset
-     * lies within [t - STEM_SPAN + 1 - delta, t + delta]. Everything else is dropped, so the store grows with the note
-     * frames, not with the song. (The decision for frame t waits until the maps are final up to t + delta.)
+     * (all lanes, while the frame is in flight, as float16 bits). When the pass reports frames final, they are divided
+     * by the float16 weight sum, and from the final maps a candidate set is kept: H at (t, lane) when an onset of
+     * either voice (>= on_th) lies within [t - SPAN_CAP + 1 - delta, t + delta] at that lane and either an onset lies
+     * within the stem reach or a frame probability >= fr_th lies within [t - delta, t + delta]; S at (t, lane) when an
+     * onset lies within [t - STEM_SPAN + 1 - delta, t + delta]. Everything else is dropped, so the store grows with the
+     * note frames, not with the song. (The decision for frame t waits until the maps are final up to t + delta.)
      */
     class StoreSink : public TapSink
     {
@@ -685,7 +685,6 @@ namespace
             // 0.01 / 0.01 / 5: 316 MB, 3 (6)
             float on_th = 0.02f, fr_th = 0.02f;
             int delta = 3;
-            bool peaks = false; // events = local maxima of the onset evidence only (fewer pairs, more misses)
         };
 
         explicit StoreSink(Params p)
@@ -732,7 +731,6 @@ namespace
 
                 if (blk.empty()) {
                     blk.assign(per, halfBits(0.0f));
-                    mLiveBytes += per * sizeof(uint16_t);
                 }
 
                 dst[t - a] = blk.data() + static_cast<size_t>(tap) * L * C;
@@ -741,8 +739,6 @@ namespace
             parallelFor(b - a, mThreads, [&](int k) {
                 accumHalf(dst[k], data + static_cast<size_t>(a + k - g0) * L * C, w[k], static_cast<size_t>(L) * C);
             });
-
-            mPeak = std::max(mPeak, bytes());
         }
 
         void framesFinal(int t0, int t1, const Maps& maps, const std::vector<float>& /*wsum*/) override
@@ -774,7 +770,6 @@ namespace
                 if (it != mLive.end()) {
                     blk = std::move(it->second);
                     mLive.erase(it);
-                    mLiveBytes -= blk.size() * sizeof(uint16_t);
                 } else {
                     blk.assign(static_cast<size_t>(2) * L * mC, halfBits(0.0f));
                 }
@@ -785,11 +780,8 @@ namespace
                 }
 
                 mWsh[t] = roundHalf(std::max(t < static_cast<int>(mWs.size()) ? mWs[t] : 0.0f, 1e-6f));
-                mPendBytes += blk.size() * sizeof(uint16_t);
                 mPend.emplace(t, std::move(blk));
             }
-
-            mPeak = std::max(mPeak, bytes());
 
             // decide every pending frame whose maps neighbourhood is final
             const int upto = t1 >= mT ? t1 : t1 - 1 - mP.delta;
@@ -805,16 +797,8 @@ namespace
 
                     for (int l = 0; l < L; l++) {
                         const float o = mOn[static_cast<size_t>(u) * L + l];
-                        bool ev = o >= mP.on_th;
 
-                        // a local maximum of the onset evidence (the next frame is final: u < t1 - 1)
-                        if (ev && mP.peaks) {
-                            const float prev = u > 0 ? mOn[static_cast<size_t>(u - 1) * L + l] : -1.0f;
-                            const float next = u + 1 < t1 ? mOn[static_cast<size_t>(u + 1) * L + l] : -1.0f;
-                            ev = o >= prev && o >= next;
-                        }
-
-                        if (ev) {
+                        if (o >= mP.on_th) {
                             mLast[l] = u;
                         }
                     }
@@ -843,23 +827,19 @@ namespace
                         std::vector<uint16_t> v(mC);
                         divHalf(v.data(), blk.data() + static_cast<size_t>(l) * mC, mWsh[t], mC);
                         mH.emplace(key, std::move(v));
-                        mKeptBytes += mC * sizeof(uint16_t);
                     }
 
                     if (evS) {
                         std::vector<uint16_t> v(mC);
                         divHalf(v.data(), blk.data() + (static_cast<size_t>(L) + l) * mC, mWsh[t], mC);
                         mS.emplace(key, std::move(v));
-                        mKeptBytes += mC * sizeof(uint16_t);
                     }
                 }
 
-                mPendBytes -= blk.size() * sizeof(uint16_t);
                 mPend.erase(it);
             }
 
             mDecided = std::max(mDecided, upto);
-            mPeak = std::max(mPeak, bytes());
         }
 
         /** The stored float16 values of H / S at (t, lane), or null. */
@@ -872,19 +852,10 @@ namespace
         int channels() const { return mC; }
         size_t pairsH() const { return mH.size(); }
         size_t pairsS() const { return mS.size(); }
-        size_t keptBytes() const { return mKeptBytes; }
-        size_t peakBytes() const { return mPeak; }
         /** The store's weight sum, to check against the hop-0.5 layout's. */
         const std::vector<float>& wsum() const { return mWs; }
 
     private:
-        static constexpr size_t ENTRY_OVERHEAD = 64; // hash node + vector header, roughly
-        size_t bytes() const
-        {
-            return mLiveBytes + mPendBytes + mKeptBytes + (mH.size() + mS.size()) * ENTRY_OVERHEAD
-                   + (mOn.size() + mFr.size() + mWs.size() + mWsh.size()) * sizeof(float);
-        }
-
         const uint16_t* find(const std::unordered_map<int64_t, std::vector<uint16_t>>& m, int t, int l) const
         {
             auto it = m.find(static_cast<int64_t>(t) * mL + l);
@@ -899,7 +870,6 @@ namespace
         int mThreads = std::max(1, std::min(4, static_cast<int>(std::thread::hardware_concurrency()) / 4));
         std::map<int, std::vector<uint16_t>> mLive, mPend;
         std::unordered_map<int64_t, std::vector<uint16_t>> mH, mS;
-        size_t mLiveBytes = 0, mPendBytes = 0, mKeptBytes = 0, mPeak = 0;
     };
 } // namespace
 
@@ -927,10 +897,10 @@ GroupFeatures Grouper::featuresFromStore(const float* y,
     }
 
     DTT_CHECK(st->complete() && st->frames() == g.T,
-              "the store has %d final frames, the audio %d (run pass 1 on the same audio)",
+              "the store has %d final frames, the audio %d (run the transcriber pass on the same audio)",
               st->frames(),
               g.T);
-    DTT_CHECK(st->sawBothTaps(), "the store needs both taps of pass 1 (tap_mask HIDDEN | STEM)");
+    DTT_CHECK(st->sawBothTaps(), "the store needs both taps of the transcriber pass (tap_mask HIDDEN | STEM)");
     DTT_CHECK(st->lanes() == g.L && st->channels() == g.C,
               "store taps %d x %d, expected %d x %d",
               st->lanes(),
@@ -938,16 +908,17 @@ GroupFeatures Grouper::featuresFromStore(const float* y,
               g.L,
               g.C);
     {
-        // the store's windows must be exactly the hop-0.5 layout's (pass 1 at hop_frac 0.5 or 0.25 on the same audio)
+        // the store's windows must be exactly the hop-0.5 layout's (the transcriber at hop_frac 0.5 or 0.25 on the same
+        // audio)
         bool same = st->wsum().size() >= static_cast<size_t>(g.T);
 
         for (int t = 0; same && t < g.T; t++) {
             same = st->wsum()[t] == g.wsum[t];
         }
 
-        DTT_CHECK(
-            same,
-            "the store's windows are not the hop-0.5 windows of this audio (run pass 1 at hop_frac 0.5 or 0.25 on y)");
+        DTT_CHECK(same,
+                  "the store's windows are not the hop-0.5 windows of this audio "
+                  "(run the transcriber at hop_frac 0.5 or 0.25 on y)");
     }
 
     metaFromMaps(out, g, notes_y, maps2, tr);
@@ -1056,12 +1027,10 @@ GroupFeatures Grouper::featuresFromStore(const float* y,
     if (logEnabled(LogLevel::Debug)) {
         logMessage(
             LogLevel::Debug,
-            format("grouper store: %zu hidden and %zu stem vectors kept, %.1f MB (peak %.1f MB); %zu of %d notes "
-                   "gathered again over %d of %zu windows",
+            format("grouper store: %zu hidden and %zu stem vectors kept; %zu of %d notes gathered again over %d of "
+                   "%zu windows",
                    st->pairsH(),
                    st->pairsS(),
-                   st->keptBytes() / 1e6,
-                   st->peakBytes() / 1e6,
                    missing.size(),
                    g.N,
                    nwin,

@@ -13,16 +13,6 @@ namespace dtt
 class Backend;
 class ModelFile;
 
-/**
- * Time per part of a DrumNets::run() call, milliseconds, summed over the models. Graph parts count from the moment the
- * graph holds the backend; on a GPU the experts run concurrently, so the parts overlap and can sum to more than the
- * call took.
- */
-struct DrumTiming {
-    double embed = 0, trunk = 0, cq = 0, adapter = 0, host_gru = 0;
-    size_t compute_bytes = 0; // the largest compute buffer (device memory besides the weights)
-};
-
 /** DrumTranscriber.probabilities: all maps at 50 fps, row-major (frame, key). */
 struct DrumProbs {
     double router = 0;
@@ -46,26 +36,24 @@ struct DrumProbs {
 class DrumNets
 {
 public:
-    DrumNets(const ModelFile& mf, const Backend& be);
+    static constexpr int CQ_CHUNK_AUTO = -1;
+
+    /** @param cq_chunk The window of the experts' cq branch in output frames (see cqChunk()). */
+    DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk = CQ_CHUNK_AUTO);
     ~DrumNets();
 
-    int keys() const { return mK; }
-    int timpaniKeys() const { return mKT; }
-    float routerThreshold() const { return mThRouter; }
-
     /**
-     * probabilities(feats): feats (T, 280) as float32 (the float16 values). all_models: false skips the drum-kit model
-     * when the router reaches its threshold (P.kit / P.kit_vel stay empty); the experts always run (the router needs
-     * them). tm, when given, receives the time per part.
+     * probabilities(feats): feats (T, 280) as float32 (the float16 values). The reference runs every model;
+     * all_models = false skips the drum-kit model when the router reaches its threshold (its maps would not be read:
+     * P.kit / P.kit_vel stay empty). The experts always run (the router needs them).
      */
-    DrumProbs run(const float* feats, int T, bool all_models, DrumTiming* tm = nullptr) const;
+    DrumProbs run(const float* feats, int T, bool all_models) const;
 
     /**
      * The cq branch runs over the whole song in one graph up to 1.5 windows of this many output frames (50 fps); longer
      * songs run it window by window in four passes (bounded memory, 2-3x its convolutions). 0: always one graph.
-     * Default: 4000 on a GPU, 12000 on the CPU backend.
+     * CQ_CHUNK_AUTO: 4000 on a GPU, 12000 on the CPU backend.
      */
-    void setCqChunk(int frames) { mCqChunk = frames; }
     int cqChunk() const { return mCqChunk; }
 
     struct Net;
@@ -73,10 +61,8 @@ public:
 
 private:
     class Exec;
-    std::vector<float>
-        embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b, DrumTiming* tm) const;
-    std::vector<float>
-        embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path, DrumTiming* tm) const;
+    std::vector<float> embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b) const;
+    std::vector<float> embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path) const;
 
     /** trunk + heads: h (N, W), z (N, K), v (N, K). */
     void trunk(Exec& ex,
@@ -85,8 +71,7 @@ private:
                int N,
                std::vector<float>& h,
                std::vector<float>& z,
-               std::vector<float>& v,
-               DrumTiming* tm) const;
+               std::vector<float>& v) const;
     ggml_tensor* cqConv(struct ggml_context* ctx, const Expert& w, int i, struct ggml_tensor* x) const;
     ggml_tensor* cqProj(struct ggml_context* ctx, const Expert& w, struct ggml_tensor* z3) const;
     std::vector<float> cqChunked(Exec& ex, const Expert& w, const float* cqin, int T) const;
@@ -99,8 +84,7 @@ private:
                  std::vector<float>& base,
                  std::vector<float>& drum,
                  std::vector<float>& timp,
-                 std::vector<float>& vel,
-                 DrumTiming* tm) const;
+                 std::vector<float>& vel) const;
 
     const Backend& mBe;
     int mK = 0, mKT = 0, mW = 0, mNMel = 160, mNCq = 120, mChunk = 8000, mMargin = 200, mKitLongAbove = 9000;

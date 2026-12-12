@@ -36,7 +36,7 @@ struct DrumInfo {
  * network the reference runs, the router mean, peak picking and the timpani merge, transcribe()'s rounding. Two
  * deliberate differences, neither changing the hits: transcribe() skips the drum-kit network when the router picks the
  * orchestral model (its output would be discarded), and long songs run the experts' cq branch window by window
- * (bounded memory, the same values up to float rounding; see DrumNets::setCqChunk). The 44.1 -> 16 kHz resampler is
+ * (bounded memory, the same values up to float rounding; see DrumNets::cqChunk). The 44.1 -> 16 kHz resampler is
  * dtt::resample, a stand-in for soxr HQ (~0.3% rel L2 on the signal, ~1-2% of the hits moved; see
  * cpp/tools/parity_drums.cpp).
  *
@@ -61,31 +61,11 @@ public:
      */
     std::vector<DrumHit> transcribe(const float* audio44k, size_t n, DrumInfo* info) const;
 
-    /**
-     * The same, given also the 16 kHz version of the same audio that the pipeline already made for the transcriber
-     * (with dtt::resample): the features then skip their own 44.1 -> 16 kHz resampling (~0.3 s of a 4-min song). The
-     * reference resamples the level-normalised signal; resampling is linear, so audio16k times the level gain is the
-     * same signal up to float rounding.
-     */
-    std::vector<DrumHit>
-        transcribe(const float* audio44k, size_t n, const float* audio16k, size_t n16, DrumInfo* info) const;
-
-    const DrumFeatures& features() const { return *mFeatures; }
-    const DrumNets& nets() const { return *mNets; }
-    DrumNets& nets() { return *mNets; }
-    const DrumDecoder& decoder() const { return *mDecoder; }
-    int sampleRate() const { return mSampleRate; }
-    int minSourceRate() const { return mMinSourceRate; }
-
 private:
-    /** x16: the level-normalised 16 kHz signal, or null for the features to resample audio44k themselves. */
-    std::vector<DrumHit> run(const float* audio44k, size_t n, const std::vector<float>* x16, DrumInfo* info) const;
-
     std::unique_ptr<DrumFeatures> mFeatures;
     std::unique_ptr<DrumNets> mNets;
     std::unique_ptr<DrumDecoder> mDecoder;
     int mSampleRate = 44100;
-    int mMinSourceRate = 40000;
     int mThreads = 1;
     const Backend* mBe = nullptr; // for the cancel check between the host steps
 };

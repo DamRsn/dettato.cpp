@@ -1,7 +1,6 @@
 #include "evidence/net.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -27,11 +26,6 @@ namespace
     // `2 * math.pi * x` with x a float32 tensor: the Python product 2 * math.pi, cast to float32 by the tensor op
     constexpr float TWO_PI_F = static_cast<float>(2.0 * 3.141592653589793);
     constexpr int MAX_NODES = 8192;
-
-    double since(std::chrono::steady_clock::time_point t0)
-    {
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    }
 
     int ceilLog2(int64_t x)
     {
@@ -352,7 +346,6 @@ ggml_tensor* RepairerNet::block(
 
 void RepairerNet::build(int Np)
 {
-    const auto t0 = std::chrono::steady_clock::now();
     mG.reset();
     auto G = std::make_unique<Graph>(mBe);
     StaticGraph& sg = G->g;
@@ -385,11 +378,6 @@ void RepairerNet::build(int Np)
     G->out = linear(ctx, w.head_w, w.head_b, x); // [N_OUT, Np]
     sg.output(G->out, "out");
     sg.finalize("the evidence repairer");
-
-    mStats.builds++;
-    mStats.build_s += since(t0);
-    mStats.compute_bytes_max = std::max(mStats.compute_bytes_max, sg.computeBytes());
-    mStats.nodes_max = std::max(mStats.nodes_max, sg.nodes());
     mG = std::move(G);
 }
 
@@ -408,7 +396,6 @@ void RepairerNet::run(int n,
         build(Np);
     }
 
-    const auto t0 = std::chrono::steady_clock::now();
     const int D = mD, hd = mHd, Qc = mG->Qc;
     mInEmb.assign(static_cast<size_t>(D) * Np, 0.0f);
     mInCf.assign(static_cast<size_t>(N_CONT) * Np, 0.0f);
@@ -457,8 +444,6 @@ void RepairerNet::run(int n,
         }
     }
 
-    mStats.features_s += since(t0);
-    const auto t1 = std::chrono::steady_clock::now();
     ggml_backend_tensor_set(mG->emb, mInEmb.data(), 0, ggml_nbytes(mG->emb));
     ggml_backend_tensor_set(mG->cf, mInCf.data(), 0, ggml_nbytes(mG->cf));
     ggml_backend_tensor_set(mG->ev, mInEv.data(), 0, ggml_nbytes(mG->ev));
@@ -468,7 +453,6 @@ void RepairerNet::run(int n,
     mG->g.compute();
     out.resize(static_cast<size_t>(n) * N_OUT);
     ggml_backend_tensor_get(mG->out, out.data(), 0, out.size() * sizeof(float));
-    mStats.compute_s += since(t1);
 }
 
 } // namespace dtt::ev

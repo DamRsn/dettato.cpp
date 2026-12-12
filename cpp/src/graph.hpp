@@ -48,8 +48,6 @@ public:
     /** Checks every op against the backend, then allocates. what names the network in the error. */
     void finalize(const char* what);
     void compute() const;
-    size_t computeBytes() const;
-    int nodes() const;
 
 private:
     const Backend& mBe;

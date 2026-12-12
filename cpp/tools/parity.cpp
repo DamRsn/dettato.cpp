@@ -5,7 +5,8 @@
 // One window: the front end (HCQT) and, on the reference HCQT, the network's outputs (hidden states, logits).
 // The whole fixture: the six maps, the averaged hidden states, the decoded notes.
 //
-// Exit status 0 when every compared tensor is within --tol relative L2 and the notes match.
+// Exit status 0 when every compared tensor is within --tol relative L2 and the notes match: the same keys and voices,
+// onsets and offsets within 0.1 ms, confidences within --tol.
 
 #include <chrono>
 #include <cmath>
@@ -150,19 +151,17 @@ int main(int argc, char** argv)
         Backend be(arg(argc, argv, "--device", "cpu"), std::stoi(arg(argc, argv, "--threads", "0")));
         std::printf("backend: %s\n", be.name().c_str());
         ModelFile mf(model, be.get());
-        std::printf("weights: %.1f MB\n", mf.bytes() / 1e6);
 
         // ---- one window (batch 1): the front end, then the network's outputs
         {
             Transcriber tr(mf, be, 1, LaneNet::Taps {true, false});
+            const Hcqt hcqt(mf);
             LaneNet& net = tr.net();
-            std::printf("window graph: %d nodes, compute buffer %.1f MB\n", net.nodes(), net.computeBytes() / 1e6);
 
             const auto x = npy::load(dir + "/win/x.npy").f32();
             const auto href = npy::load(dir + "/win/hcqt.npy");
             std::vector<float> hc(href.size());
-            tr.hcqt().compute(
-                x.data(), static_cast<size_t>(std::lround(Transcriber::WIN_S * Transcriber::SR)), hc.data());
+            hcqt.compute(x.data(), static_cast<size_t>(std::lround(Transcriber::WIN_S * Transcriber::SR)), hc.data());
             report("hcqt", hc, href);
 
             // the network on the reference HCQT, so its errors are its own
@@ -200,8 +199,14 @@ int main(int argc, char** argv)
             const auto audio = npy::load(dir + "/audio16k.npy").f32();
             const auto lo = tr.layout(audio.size(), 0.25);
             FullSink sink(lo.T, tr.net().lanes(), tr.channels());
+
+            // the reference's pass: 8 s windows every 2 s, the hidden states kept
+            Transcriber::RunOptions ro;
+            ro.hop_frac = 0.25;
+            ro.sink = &sink;
+            ro.tap_mask = 1u << TapSink::HIDDEN;
             const auto t0 = std::chrono::steady_clock::now();
-            const Maps maps = tr.run(audio.data(), audio.size(), 0.25, &sink);
+            const Maps maps = tr.run(audio.data(), audio.size(), ro);
             const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             std::printf("run: %.1f s audio, %zu windows, batch %d: %.2f s (%.2fx real time)\n",
                         audio.size() / 16000.0,
@@ -268,7 +273,8 @@ int main(int argc, char** argv)
                 }
             }
 
-            const bool ok = match == notes.size() && match == on.size();
+            // a match is the same key and voice at the same onset; its offset and its confidence must agree as well
+            const bool ok = match == notes.size() && match == on.size() && d_off < 1e-4 && d_conf <= g_tol;
             g_fail += ok ? 0 : 1;
             std::printf(
                 "  notes: ours %zu, ref %zu, matched %zu  (max d_onset %.2e s, d_offset %.2e s, d_conf %.2e)  %s\n",

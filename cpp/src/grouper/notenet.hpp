@@ -44,8 +44,6 @@ public:
     int profIn() const { return mProfIn; }
     int nTaps() const { return mNTaps; }
     int tapDim() const { return mTapDim; }
-    float posScale() const { return mPosScale; }
-    const std::vector<float>& ropeFreqs() const { return mFreqs; }
 
     /** One batch's inputs, filled by the caller (sizes for B windows of N notes, Tf 10 ms frames). */
     struct Inputs {
@@ -94,10 +92,6 @@ public:
     /** After run(): ne [outDim, N, B] (inst logits, raw emb, keep) and ne [d, N, B] (the ln_out output "h"). */
     void heads(std::vector<float>& out) const;
     void hidden(std::vector<float>& out) const;
-
-    /** The graph's compute buffer (device memory on a GPU) and its size in nodes; 0 before the first run(). */
-    size_t computeBytes() const;
-    int nodes() const;
 
 private:
     struct Graph;

@@ -27,8 +27,6 @@ public:
     int channels() const { return mHcqt.channels(); }
     int bins() const { return mHcqt.bins(); }
     int extBins() const { return mHcqt.extendedBins(); }
-    int shiftLo() const { return mShiftLo; } // HDemix comb bins = 3 lane + shiftLo
-    int hdHarmonics() const { return mH; }
     int hdFeatures() const; // H * (len(HD_K) + sus) + H
 
     /**

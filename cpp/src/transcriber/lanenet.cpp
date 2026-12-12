@@ -507,14 +507,4 @@ void LaneNet::stem(std::vector<float>& out) const
     get(mStem, out);
 }
 
-size_t LaneNet::computeBytes() const
-{
-    return ggml_gallocr_get_buffer_size(mAlloc, 0);
-}
-
-int LaneNet::nodes() const
-{
-    return ggml_graph_n_nodes(mGraph);
-}
-
 } // namespace dtt

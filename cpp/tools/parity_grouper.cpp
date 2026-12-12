@@ -6,7 +6,8 @@
 //
 // What each step of the stage produces, against the reference (tensors: relative L2 <= --tol; decode: exact), then end
 // to end from the audio and the reference input notes (track assignment: adjusted Rand index, names, note counts).
-// Exit status 0 when every checked item passes.
+// Exit status 0 when every checked item passes. A stage whose reference files the fixture lacks is skipped, and says
+// so.
 //
 //   tuning       the tuning estimate; our resampler against the reference's retuned audio (reported)
 //   window       one window of notes: the front end, the readers' inputs, the network's outputs
@@ -14,7 +15,8 @@
 //                inputs gathered from it
 //   predict      the network over the song on the reference features, then the decode and the tracks
 //   decode       the decode on the reference predictions
-//   e2e          from the audio and the input notes to the tracks, the steps the pipeline runs
+//   e2e          from the audio and the input notes to the tracks, the steps the pipeline runs: an adjusted Rand index
+//                of at least 0.95 against the variant's tracks; on the CPU, with the reference's audio, the same tracks
 //   hops         (not by default) a pass at hop 0.25 gives the store the same features as the pipeline's hop 0.5
 //   sensitivity  (not by default) the decode of the reference predictions with noise added
 
@@ -27,6 +29,7 @@
 #include <map>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -50,6 +53,7 @@ namespace
 {
 int g_fail = 0;
 double g_tol = 1e-4;
+constexpr double E2E_ARI = 0.95; // end to end: the least adjusted Rand index against the variant's tracks
 
 struct Stat {
     double max_abs = 0, ref_max = 0, rel_l2 = 0;
@@ -546,9 +550,30 @@ int main(int argc, char** argv)
         const bool gpu = !be.isCpu();
         std::printf("backend: %s\n", be.name().c_str());
         ModelFile mf(model, be.get());
-        std::printf("weights: %.1f MB\n", mf.bytes() / 1e6);
         Grouper gr(mf, be);
-        const auto& names = gr.names();
+        std::vector<std::string> names; // the model's instrument table
+        {
+            std::stringstream list(mf.str("gr.instruments"));
+
+            for (std::string name; std::getline(list, name, ',');) {
+                names.push_back(name);
+            }
+        }
+
+        // a stage asked for whose reference files this fixture lacks
+        auto have = [&](const char* stage, const std::string& file) {
+            if (!stages.count(stage)) {
+                return false;
+            }
+
+            if (!exists(file)) {
+                std::printf("[%s] skipped: %s is not in this fixture\n", stage, file.c_str());
+                return false;
+            }
+
+            return true;
+        };
+
         const Fixture fx = loadFixture(dir);
         std::printf("fixture %s: %.1f s, %zu input notes, r %.6f\n",
                     dir.c_str(),
@@ -597,11 +622,11 @@ int main(int argc, char** argv)
         }
 
         // ---------------------------------------------------------------- one window: front end, readers, network
-        if (stages.count("window") && exists(dir + "/win/X.npy")) {
+        if (have("window", dir + "/win/X.npy")) {
             std::printf("[window] %s/win\n", dir.c_str());
             const std::string wd = dir + "/win";
-            const GroupFront& fr = gr.front();
-            NoteNet& net = gr.net();
+            const GroupFront fr(mf);
+            NoteNet net(mf, be);
 
             // the front end on the window's audio
             const auto audio = npy::load(wd + "/audio.npy").f32();
@@ -671,13 +696,8 @@ int main(int argc, char** argv)
             t0 = std::chrono::steady_clock::now();
             net.run(in); // again, warm (graph built, buffers allocated, shaders compiled)
             const double t_net2 = secs(t0);
-            std::printf("  window graph: %d nodes, compute buffer %.1f MB; "
-                        "readers %.0f ms, network %.0f ms first / %.0f ms warm\n",
-                        net.nodes(),
-                        net.computeBytes() / 1e6,
-                        t_fill * 1e3,
-                        t_net * 1e3,
-                        t_net2 * 1e3);
+            std::printf(
+                "  readers %.0f ms, network %.0f ms first / %.0f ms warm\n", t_fill * 1e3, t_net * 1e3, t_net2 * 1e3);
             std::vector<float> v;
             const double tol_net = gpu ? -1 : g_tol;
             net.hidden(v);
@@ -767,7 +787,7 @@ int main(int argc, char** argv)
                 }
 
                 const double share = static_cast<double>(eq) / std::max<size_t>(q.size(), 1);
-                const bool ok = dmax <= 1 && share >= 0.999;
+                const bool ok = dmax <= 1 && share >= 0.9999;
                 g_fail += gpu || ok ? 0 : 1;
                 std::printf("  int8 taps: %.5f equal, %.5f off by 1, max diff %d  %s\n",
                             share,
@@ -820,8 +840,8 @@ int main(int argc, char** argv)
         // ---------------------------------------------------------------- predict + decode on the reference features
         const std::string vdir = dir + "/" + variant;
 
-        if (stages.count("predict") && exists(vdir + "/pred/probs.npy")) {
-            std::printf("[predict] on the reference features (float16 taps); target: the %s variant (exact PCEN)\n",
+        if (have("predict", vdir + "/pred/probs.npy")) {
+            std::printf("[predict] on the reference features (float16 taps); target: the %s variant\n",
                         variant.c_str());
             const GroupFeatures f = refFeatures(dir + "/feats", variant == "exact");
             const auto t0 = std::chrono::steady_clock::now();
@@ -859,7 +879,7 @@ int main(int argc, char** argv)
             }
         }
 
-        if (stages.count("sensitivity") && exists(vdir + "/pred/probs.npy")) {
+        if (have("sensitivity", vdir + "/pred/probs.npy")) {
             // how much the decode alone moves when the predictions move by GPU-sized amounts: the variant's predictions
             // with relative noise eps (probabilities, embeddings, h, the windows' values), decoded again
             const double eps = std::stod(arg(argc, argv, "--eps", "2e-4"));
@@ -984,9 +1004,6 @@ int main(int argc, char** argv)
                                 t_decode);
                 }
 
-                std::printf("  network compute buffer %.0f MB (batch of up to 4 windows x %d notes)\n",
-                            gr.net().computeBytes() / 1e6,
-                            gr.maxNotes());
                 size_t notes_out = 0;
 
                 for (const GroupTrack& t: tracks) {
@@ -1005,20 +1022,27 @@ int main(int argc, char** argv)
                            ir = i64(npy::load(dir + "/tracks/labels_inst.npy"));
                 const auto lv = i64(npy::load(vdir + "/tracks/labels_track.npy")),
                            iv = i64(npy::load(vdir + "/tracks/labels_inst.npy"));
-                std::printf("  ARI vs ref %.4f (same instrument %.4f), vs %s %.4f (%.4f)\n",
+
+                // the acceptance test: the notes fall into the same tracks as the variant's
+                const double agreement = ari(ours.track, lv);
+                const bool agrees = agreement >= E2E_ARI;
+                g_fail += agrees ? 0 : 1;
+                std::printf("  ARI vs ref %.4f (same instrument %.4f), vs %s %.4f (%.4f)  %s\n",
                             ari(ours.track, lr),
                             sameShare(ours.inst, ir),
                             variant.c_str(),
-                            ari(ours.track, lv),
-                            sameShare(ours.inst, iv));
+                            agreement,
+                            sameShare(ours.inst, iv),
+                            agrees ? "ok" : "FAIL");
                 std::printf("  ours:     %s\n  %-9s %s\n  ref:      %s\n",
                             trackList(tracks).c_str(),
                             (variant + ":").c_str(),
                             refTrackList(vdir + "/tracks", names).c_str(),
                             refTrackList(dir + "/tracks", names).c_str());
 
+                // on the CPU, from the reference's audio: the variant's tracks, note for note
                 if (!gpu && (given || !retunes)) {
-                    compareTracks(("tracks vs " + variant).c_str(), tracks, vdir + "/tracks", names, false);
+                    compareTracks(("tracks vs " + variant).c_str(), tracks, vdir + "/tracks", names, true);
                 }
 
                 compareTracks("tracks vs ref", tracks, dir + "/tracks", names, false);
