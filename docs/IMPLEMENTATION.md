@@ -56,8 +56,9 @@ through `TapSink`s as the windows stream past, instead of a whole-song tensor:
   sums where one can start or end (`evidence/hidden_store.hpp` has the argument from the decode rules): 130 MB on a
   4-min song instead of the 1.55 GB the package holds;
 - the grouper's store sink averages, from the same windows, exactly the windows a hop-0.5 pass would run, with their own
-  weight sums, so its features are bit-identical to the grouper running its own pass. For the few notes the store kept
-  nothing for (notes the repairer inserted far from any candidate), it recomputes those windows.
+  weight sums, so its features are the ones a pass of the grouper's own would give (`dettato_parity_grouper` compares
+  them with the reference's). For the few notes the store kept nothing for (notes the repairer inserted far from any
+  candidate), it recomputes those windows.
 
 ## Host arithmetic that reproduces numpy / scipy / torch
 

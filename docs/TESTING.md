@@ -59,15 +59,30 @@ The networks were ported stage by stage against the Python package, and the tool
    build/tools/dettato_parity_grouper  models/dettato-f32.gguf testdata/refs_grouper/mix --device cpu
    build/tools/dettato_parity_drums    models/dettato-f32.gguf testdata/refs_drums/mix30 --device cpu
    ```
-   Each drives its stage through the calls the pipeline makes and compares what every step and every network produces
+   Each runs its stage with the classes the pipeline uses and compares what every step and every network produces
    (features, hidden states, logits, probabilities) with the reference by relative L2 error, and the discrete outputs
-   (notes, hits, tracks) one by one. It ends with `all checks passed` or the number of failed checks. With
-   `--device gpu` and the f16 GGUF they report the GPU's differences instead (looser tolerances: Vulkan rounds f32
-   matmul inputs through f16).
+   (notes, hits, tracks) one by one. It ends with `all checks passed` or the number of failed checks; a stage whose
+   reference files a fixture lacks is skipped, and says so.
 
-The standard the port is held to: on the CPU with f32 weights, every compared tensor within 1e-4 relative L2 of PyTorch
-(most are ~1e-6), and the discrete outputs (notes, hits, tracks, instrument names) the same, except where the package
-itself rounds through float16, which is traced and bounded in `docs/PARITY.md`. No tolerance was widened to pass.
+The standard the port is held to, on the CPU with f32 weights: what the networks compute within 1e-4 relative L2 of
+PyTorch (measured: ~1e-6; the transcriber's tool allows 1e-3), and the discrete outputs (notes, hits, tracks,
+instrument names) the same. The exceptions are where the package's own rounding decides (its float16 accumulation, its
+float32 prefix sums), each traced in `docs/PARITY.md`:
+
+- the transcriber's averaged hidden states, which the package accumulates in float16: within 5e-3;
+- a drum hit's velocity: one step of its rounding (0.001) away;
+- the grouper's int8 taps: at most 1 in 10,000 one step away;
+- the evidence repairer on the 4-min song: `dettato_parity_evidence` fails 4 checks there, on 4 of 4497 notes.
+
+Where the output cannot be the same, a stage is held to agreement instead:
+
+- with our resampler in place of the reference's (soxr): at least 95% of the drum hits in common, and a track
+  assignment with an adjusted Rand index of at least 0.95;
+- on a GPU with the f16 GGUF (`--device gpu`; Vulkan rounds f32 matmul inputs through f16): the drum tool allows 1e-2 on
+  the tensors and asks for 98% of the hits, the grouper tool reports its tensors and asks for the same Rand index, and
+  `dettato_parity_evidence` takes `--report`, which prints the comparisons without failing on them.
+  `dettato_parity` keeps its CPU standard, which the GPU misses: 738 of 744 notes on the 30 s mix (the rest sit on a
+  decision threshold) and one map at 1.04e-3.
 
 ## End to end and the benchmark
 

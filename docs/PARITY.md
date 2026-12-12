@@ -2,14 +2,15 @@
 
 Reference: kobimusic/dettato at c4c52e0, run on the CPU in float32 (`py/dump_refs*.py`). C++: `dettato_parity*` tools
 (`docs/TESTING.md`). "CPU f32" = the ggml CPU backend with f32 weights; "Vulkan f16" = the RTX 5060 with f16 weights.
-Tolerances were never widened to pass; every remaining difference is traced below.
+Every remaining difference is traced below; what the tools allow for each is listed in `docs/TESTING.md`.
 
-The tools drive each stage through the calls the pipeline makes and compare what every step and every network produces
-with the reference; they do not look inside a network. Each stage is checked against the package's own flow, in which
-the grouper runs its own transcriber pass. The pipeline runs the transcriber once and the grouper reads that pass
-through a store; `dettato_parity_grouper` takes the grouper's features from that store and compares them with the
-reference's (`[features]`), so the per-stage results below carry over. The one-pass flow differs from the package only
-on recordings that are off A440 (`docs/BENCHMARK.md`).
+The tools run each stage with the classes the pipeline uses and compare what every step and every network produces
+with the reference; they do not look inside a network. Each stage is checked against the package's own flow: a
+transcriber pass with 8 s windows every 2 s, and a grouper that runs a transcriber pass of its own. The pipeline runs
+the transcriber once, with windows every 4 s, and the grouper reads that pass through a store; `dettato_parity_grouper`
+takes the grouper's features from that store and compares them with the reference's (`[features]`), so the per-stage
+results below carry over. What the wider step changes is measured end to end, at the bottom of this page; the one pass
+differs from the package only on recordings that are off A440 (`docs/BENCHMARK.md`).
 
 ## Transcriber (`dettato_parity`)
 
@@ -31,8 +32,9 @@ on recordings that are off A440 (`docs/BENCHMARK.md`).
   one insertion scores 0.6000 vs Python's 0.6002 at the 0.6 threshold).
 - Python's own float16 accumulation of the hidden tap vs its float32 variant: 723/728 and 4479/4497 identical.
 - Memory: the sink keeps H only where a note's first frame can fall and prefix sums where its first or last frame can
-  (proof from decode.py in `hidden_store.hpp`; 0 misses): 130 MB peak on the 4-min song vs 1.55 GB (f32) / 777 MB (f16)
-  for the whole-song tensor Python keeps.
+  (proof from decode.py in `hidden_store.hpp`; 0 misses): 130 MB at its peak on the 4-min song (a 67 MB ring while the
+  pass runs, 61 MB of kept vectors) vs 1.55 GB (f32) / 777 MB (f16) for the whole-song tensor Python keeps. (Counted
+  by the store itself, before its counters were taken out of the library; the tool no longer prints it.)
 - Vulkan f16, full chain, 4-min song: 3599 notes exact, 765 within 1 ms, 132 within 30 ms, 2 unmatched.
 
 ## Grouper (`dettato_parity_grouper`)
@@ -58,8 +60,9 @@ on recordings that are off A440 (`docs/BENCHMARK.md`).
   6e-7; decode exact; hits identical except, on three of the fixtures, one velocity that rounds the other way at the 3rd
   decimal (the reference value sits on the rounding boundary).
 - Vulkan f16: the probability maps 9e-5 – 9.1e-3 (the largest on the timpani map of the 4-min song, after two
-  12,000-step GRU layers); hits 99.4 – 100 %.
-- With our resampler instead of soxr: 98.3 – 100 % of hits identical.
+  12,000-step GRU layers); 99.4 – 100 % of the hits in common (the same drum at the same onset).
+- With our resampler instead of soxr, which is `transcribe()` as shipped: 98.3 – 100 % of the hits in common; of those,
+  30 – 60 % have the same velocity to the third decimal.
 
 ## End to end (`py/bench/compare_e2e.py`, RTX 5060 with Vulkan and f16 weights vs the package on CUDA)
 

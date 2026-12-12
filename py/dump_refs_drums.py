@@ -16,7 +16,7 @@ Per fixture, OUT_DIR/<fixture>/:
 
     x44.npy                 the 44.1 kHz input, float32
     gain.npy                level_gain(x44), float64 (1,)
-    x16.npy                 soxr.resample(x44 * gain, 44100, 16000), the 16 kHz signal (the parity tool can inject it)
+    x16.npy                 soxr.resample(x44 * gain, 44100, 16000), the 16 kHz signal (the parity tool computes the features from it)
     lo.npy hi.npy cq.npy    the three log-power blocks of features(), untrimmed, (frames, bands) float32
     feats.npy               features(x44), (T, 280) float16
     kit_*.npy               the drum-kit DrumNet: embed, tb (after the conv block), gru (after the GRU block), h (trunk
