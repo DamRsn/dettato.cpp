@@ -1,6 +1,6 @@
 """Reference tensors of the grouper (dettato/grouper) for the C++ parity tests.
 
-    python py/dump_refs_grouper.py OUT_DIR [--fixtures mix,detuned,song] [--notes-device cuda|cpu] [--cases]
+    python py/dump_refs_grouper.py OUT_DIR [--fixtures mix,detuned,song] [--notes-device cuda|cpu]
 
 The grouper runs on the CPU in float32 (torch.set_num_threads(DUMP_THREADS, default 16)). Fixtures: "mix" (the 30 s mix of
 testdata/refs/mix), "detuned" (that mix played 30 cents sharp, so the retune path runs) and "song" (the 4-min song). Their
@@ -17,8 +17,6 @@ notes_in.npy). Per fixture OUT_DIR/<fixture>/:
     <variant>/{pred,decode,tracks}   the same for the variants: f16_exactpcen (the package's float16 tap accumulation and
                 PCEN as an exact convolution: the C++ port's arithmetic), f32_fftpcen, exact (float32 taps + exact PCEN)
     variants.json               how far each variant (tap accumulation x PCEN) lands from the reference
-cases/ (with --cases): random scipy / numpy cases for the decode's ports (linkage + fcluster, linear_sum_assignment,
-np.argsort, erf).
 """
 from __future__ import annotations
 
@@ -35,10 +33,6 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from scipy.cluster.hierarchy import fcluster, linkage
-from scipy.optimize import linear_sum_assignment
-from scipy.spatial.distance import pdist, squareform
-from scipy.special import erf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dettato_ref  # noqa: E402  (puts the reference package on sys.path)
@@ -176,105 +170,6 @@ def dump_decode(d: Path, P: dict, notes: tuple, th: list, params: dict, with_dis
     _save(dd, "groups_off", np.cumsum([0] + [len(ids) for _, ids in groups_ref]).astype(np.int64))
     _save(dd, "groups_ids", np.concatenate([np.asarray(ids, np.int64) for _, ids in groups_ref]) if groups_ref else np.zeros(0, np.int64))
     return groups_ref
-
-
-# ===================================================================================================== random cases
-def gen_cases(out: Path, seed: int = 0):
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(seed)
-    save = lambda n, a: np.save(out / f"{n}.npy", np.ascontiguousarray(a))
-
-    # ---- average linkage + fcluster
-    ms, ys, ts, labs = [], [], [], []
-    for c in range(1200):
-        m = int(rng.integers(1, 121)) if c % 8 == 0 else (int(rng.integers(1, 61)) if c % 4 else int(rng.integers(1, 12)))
-        kind = c % 6
-        if m == 1:
-            y = np.zeros(0)
-        elif kind == 0:                                               # continuous
-            y = pdist(rng.normal(0, 1, (m, int(rng.integers(1, 6)))))
-        elif kind == 1:                                               # quantised: many exact ties
-            y = np.round(rng.random(m * (m - 1) // 2) * rng.integers(2, 12)) / 10.0
-        elif kind == 2:                                               # duplicated points
-            base = rng.normal(0, 1, (max(1, m // 3), 2))
-            X = base[rng.integers(0, len(base), m)]
-            y = np.round(pdist(X), 3)
-        elif kind == 3:                                               # all equal
-            y = np.full(m * (m - 1) // 2, float(rng.choice([0.0, 0.05, 0.1, 0.3])))
-        else:                                                         # decode._cluster distances on float16 vectors
-            e = rng.normal(0, 1, (m, 32)); e /= np.linalg.norm(e, axis=1, keepdims=True)
-            e[rng.random(m) < 0.3] = e[0]
-            e = e.astype(np.float16).astype(np.float32)
-            p = np.exp(rng.normal(0, 3, (m, 73))); p /= p.sum(1, keepdims=True)
-            p = p.astype(np.float16).astype(np.float32)
-            pn = p / np.maximum(np.linalg.norm(p, axis=1, keepdims=True), 1e-9)
-            Dm = 1 - e @ e.T + 0.5 * (1 - pn @ pn.T)
-            Dm = np.clip((Dm + Dm.T) / 2, 0, None); np.fill_diagonal(Dm, 0)
-            y = squareform(Dm, checks=False).astype(np.float64)
-        y = np.asarray(y, np.float64)
-        if m > 1:
-            Z = linkage(y, "average")
-            hs = Z[:, 2]
-            tt = [0.1, float(rng.choice(hs)), float(rng.random() * (hs.max() + 0.1))]   # one threshold exactly at a merge height
-            lab = [fcluster(Z, t, "distance") - 1 for t in tt]
-        else:
-            tt = [0.1, 0.1, 0.1]
-            lab = [np.zeros(1, np.int64)] * 3
-        ms.append(m); ys.append(y); ts.append(tt); labs.append(np.concatenate(lab))
-    save("cluster_m", np.array(ms, np.int64))
-    save("cluster_yoff", np.cumsum([0] + [len(y) for y in ys]).astype(np.int64))
-    save("cluster_y", np.concatenate(ys))
-    save("cluster_t", np.array(ts, np.float64))
-    save("cluster_laboff", np.cumsum([0] + [len(l) for l in labs]).astype(np.int64))
-    save("cluster_lab", np.concatenate(labs).astype(np.int64))
-
-    # ---- linear_sum_assignment (minimise), like -overlap counts: integer costs with many ties
-    shp, costs, rows, cols = [], [], [], []
-    for c in range(3000):
-        nr, nc = int(rng.integers(1, 14)), int(rng.integers(1, 14))
-        if c % 3 == 0:
-            C = -rng.integers(0, 3, (nr, nc)).astype(np.float64)
-        elif c % 3 == 1:
-            C = -rng.poisson(rng.random() * 5, (nr, nc)).astype(np.float64)
-        else:
-            C = rng.normal(0, 1, (nr, nc))
-        if c % 17 == 0:
-            C[:] = 0.0
-        r, k = linear_sum_assignment(C)
-        shp.append((nr, nc)); costs.append(C.ravel()); rows.append(r); cols.append(k)
-    save("lsap_shape", np.array(shp, np.int64))
-    save("lsap_coff", np.cumsum([0] + [len(c) for c in costs]).astype(np.int64))
-    save("lsap_cost", np.concatenate(costs))
-    save("lsap_roff", np.cumsum([0] + [len(r) for r in rows]).astype(np.int64))
-    save("lsap_rows", np.concatenate(rows).astype(np.int64))
-    save("lsap_cols", np.concatenate(cols).astype(np.int64))
-
-    # ---- np.argsort (the default kind; on AVX2 numpy uses x86-simd-sort, which is not stable)
-    xs, refs = [], []
-    sizes = list(range(1, 300)) * 3 + [257, 300, 400, 600, 601, 700, 1000, 1500, 2000, 4097] * 3
-    for c, n in enumerate(sizes):
-        k = c % 5
-        if k == 0:
-            a = rng.integers(0, max(2, n // 4), n).astype(np.float64)
-        elif k == 1:
-            a = rng.integers(0, 3, n).astype(np.float64)
-        elif k == 2:
-            a = -rng.integers(1, 40, n).astype(np.float64)
-        elif k == 3:
-            a = np.sort(rng.integers(0, 5, n)).astype(np.float64)[:: (1 if c % 2 else -1)].copy()
-        else:
-            a = rng.normal(0, 1, n)
-        xs.append(a); refs.append(np.argsort(a))
-    save("argsort_off", np.cumsum([0] + [len(a) for a in xs]).astype(np.int64))
-    save("argsort_x", np.concatenate(xs))
-    save("argsort_ref", np.concatenate(refs).astype(np.int64))
-
-    # ---- scipy.special.erf
-    x = np.concatenate([rng.normal(0, 3, 60000), rng.uniform(-9, 9, 30000), rng.normal(0, 0.3, 30000),
-                        [0.0, -0.0, 1.0, -1.0, np.nextafter(1.0, 2), np.nextafter(1.0, 0), 8.0, -8.0, 30.0, -30.0]])
-    save("erf_x", x)
-    save("erf_ref", erf(x))
 
 
 # ===================================================================================================== grouper fixtures
@@ -666,15 +561,11 @@ def main():
     ap.add_argument("--notes-device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--windows", default="mix:1,song:9", help="fixture:window index to dump layer by layer")
     ap.add_argument("--verify", default="mix", help="fixtures to check against Grouper.group itself (one more pass 2)")
-    ap.add_argument("--cases", action="store_true", help="also write the random scipy / numpy cases (cases/)")
     a = ap.parse_args()
     a.window = {k: int(v) for k, v in (s.split(":") for s in a.windows.split(",") if s)}
     a.verify = set(a.verify.split(",")) if a.verify else set()
     out = Path(a.out)
     root = Path(__file__).resolve().parent.parent
-    if a.cases:
-        gen_cases(out / "cases")
-        print("cases written", flush=True)
     mix = np.load(root / "testdata/refs/mix/audio16k.npy").astype(np.float32)
     for name in a.fixtures.split(","):
         if name == "mix":

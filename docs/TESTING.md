@@ -50,7 +50,8 @@ The networks were ported stage by stage against the Python package, and the tool
    python py/dump_refs_grouper.py testdata/refs_grouper --fixtures mix,detuned
    python py/dump_refs_drums.py testdata/refs_drums --audio SONG44K.wav [--pop POP44K.wav]
    ```
-   `DUMP_THREADS` sets torch's threads (default 16).
+   `DUMP_THREADS` sets torch's threads (default 16). The dumps hold more than the tools read (every layer of one
+   window, the decode's intermediate labels), for finding where a difference starts.
 4. Compare stage by stage:
    ```bash
    build/tools/dettato_parity          models/dettato-f32.gguf testdata/refs/mix --device cpu
@@ -58,13 +59,15 @@ The networks were ported stage by stage against the Python package, and the tool
    build/tools/dettato_parity_grouper  models/dettato-f32.gguf testdata/refs_grouper/mix --device cpu
    build/tools/dettato_parity_drums    models/dettato-f32.gguf testdata/refs_drums/mix30 --device cpu
    ```
-   Each prints the relative L2 error of every intermediate tensor and the agreement of the discrete outputs, and ends with
-   `all checks passed` or the number of failed checks. With `--device gpu` and the f16 GGUF they report the GPU's
-   differences instead (looser tolerances: Vulkan rounds f32 matmul inputs through f16).
+   Each drives its stage through the calls the pipeline makes and compares what every step and every network produces
+   (features, hidden states, logits, probabilities) with the reference by relative L2 error, and the discrete outputs
+   (notes, hits, tracks) one by one. It ends with `all checks passed` or the number of failed checks. With
+   `--device gpu` and the f16 GGUF they report the GPU's differences instead (looser tolerances: Vulkan rounds f32
+   matmul inputs through f16).
 
-The standard the port was held to: on the CPU with f32 weights, every tensor within 1e-4 relative L2 of PyTorch (most
-are ~1e-6), and the discrete outputs (notes, hits, tracks, instrument names) the same, except where the package itself
-rounds through float16, which is traced and bounded in `docs/PARITY.md`. No tolerance was widened to pass.
+The standard the port is held to: on the CPU with f32 weights, every compared tensor within 1e-4 relative L2 of PyTorch
+(most are ~1e-6), and the discrete outputs (notes, hits, tracks, instrument names) the same, except where the package
+itself rounds through float16, which is traced and bounded in `docs/PARITY.md`. No tolerance was widened to pass.
 
 ## End to end and the benchmark
 

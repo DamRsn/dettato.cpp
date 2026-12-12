@@ -140,6 +140,10 @@ that muscriptor.cpp uses, so NeuralNote can build both on one ggml.
   git ls-files 'cpp/*.cpp' 'cpp/*.hpp' | xargs clang-format -i
   ```
 
+- clang-format leaves comments and string literals alone: keep them within 120 columns as well, and put an empty line
+  between logical blocks (after a closing brace, before a control statement, before a comment that starts the next step).
+- The library (`cpp/src`, listed file by file in `cpp/CMakeLists.txt`) holds only what a `transcribe()` runs. Comparisons
+  with the reference, timing reports and anything else for development belong in `cpp/tools` and `cpp/tests`.
 - `cpp/third_party/` is vendored: don't modify or reformat it (`.clang-format-ignore` keeps clang-format out of it).
 
 ## License

@@ -123,8 +123,8 @@ each one line prefixed `dettato: `:
 | `LogLevel` | what |
 |---|---|
 | `Error` | why a `load()` or a `transcribe()` failed |
-| `Warn` | why Auto passed over the GPU and loaded on the CPU |
-| `Debug` | the wall time of every stage of a `transcribe()` |
+| `Warn` | why Auto passed over the GPU and loaded on the CPU; a note repaired without its hidden states (a bug) |
+| `Debug` | the wall time of every stage of a `transcribe()`, and the size of the grouper's store |
 
 It works like `msl::setLogCallback`: process-global, the last call wins, `max_level` (default `Warn`) drops anything
 less severe, and an empty callback restores silence. Call it before loading a model.

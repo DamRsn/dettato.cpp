@@ -25,8 +25,8 @@ using LogCallback = std::function<void(LogLevel level, std::string_view text)>;
  * Install the sink the library's messages are written to, each prefixed `dettato: `:
  *
  *   Error  why a load() or a transcribe() failed
- *   Warn   why Auto passed over the GPU and loaded on the CPU
- *   Debug  the wall time of every stage of a transcribe()
+ *   Warn   why Auto passed over the GPU and loaded on the CPU; a note repaired without its hidden states (a bug)
+ *   Debug  the wall time of every stage of a transcribe(), and the size of the grouper's store
  *
  * The default is silence: the library never writes to stdout or stderr itself.
  *

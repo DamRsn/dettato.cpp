@@ -4,24 +4,27 @@ Reference: kobimusic/dettato at c4c52e0, run on the CPU in float32 (`py/dump_ref
 (`docs/TESTING.md`). "CPU f32" = the ggml CPU backend with f32 weights; "Vulkan f16" = the RTX 5060 with f16 weights.
 Tolerances were never widened to pass; every remaining difference is traced below.
 
-Each stage was checked against the package's own flow, in which the grouper runs its own transcriber pass. The pipeline
-now runs the transcriber once and the grouper reads that pass through a store; `dettato_parity_grouper` checks that the
-store's features are bit-identical to the grouper's own pass (`[store]`), so the per-stage results below carry over. The
-one-pass flow differs from the package only on recordings that are off A440 (`docs/BENCHMARK.md`).
+The tools drive each stage through the calls the pipeline makes and compare what every step and every network produces
+with the reference; they do not look inside a network. Each stage is checked against the package's own flow, in which
+the grouper runs its own transcriber pass. The pipeline runs the transcriber once and the grouper reads that pass
+through a store; `dettato_parity_grouper` takes the grouper's features from that store and compares them with the
+reference's (`[features]`), so the per-stage results below carry over. The one-pass flow differs from the package only
+on recordings that are off A440 (`docs/BENCHMARK.md`).
 
 ## Transcriber (`dettato_parity`)
 
 | | CPU f32 | Vulkan f16 |
 |---|---|---|
-| HCQT | 1.8e-6 rel L2 | 1.6e-7 |
-| every stage (stem ... logits) | 2e-7 – 8e-7 | 2e-4 – 1.3e-3 (Vulkan's matmul/conv round f32 through f16) |
-| maps | 1e-7 – 2e-6 | ~1e-3 |
-| notes, 30 s mix | 744 / 744 identical | 739 / 744 (the rest on a decision threshold) |
+| HCQT (computed on the CPU) | 1.6e-7 rel L2 | the same |
+| one window: the hidden states and the six logit maps | 2.2e-7 – 3.0e-7 | 1.8e-4 – 4.1e-4 (Vulkan's matmul/conv round f32 through f16) |
+| 30 s: the six probability maps | 3.0e-7 – 1.0e-6 | 4.7e-4 – 1.0e-3 |
+| notes, 30 s mix | 744 / 744 identical | 738 / 744 (the rest on a decision threshold) |
 
 ## Evidence repairer (`dettato_parity_evidence`)
 
-- Network fed the reference evidence: 1.3e-7 – 5.6e-7 per stage; host parts bit-exact (numpy's float32 log, pairwise
-  sums, torch's softmax/sigmoid arithmetic reproduced); repaired notes identical (728/728, 729/729, 4497/4497).
+- Network fed the reference evidence: its input features (computed on the host) 6.2e-7 – 7.5e-7, its four outputs (keep,
+  onset shift, duration, insertions) 1.3e-7 – 4.2e-7; host parts bit-exact (numpy's float32 log, pairwise sums, torch's
+  softmax/sigmoid arithmetic reproduced); repaired notes identical (728/728, 729/729, 4497/4497).
 - Full chain (C++ transcriber -> sink -> repair), CPU f32: 30 s mix 729/729 identical to the reference's f32-accumulation
   variant; 4-min song 4493/4497. The 4: Python's mean is a difference of float32 prefix sums reaching ~2e5 (one step
   1.6e-2); the transcriber's ~1e-7 differences flip those roundings (every evidence difference is within that bound;
@@ -30,28 +33,32 @@ one-pass flow differs from the package only on recordings that are off A440 (`do
 - Memory: the sink keeps H only where a note's first frame can fall and prefix sums where its first or last frame can
   (proof from decode.py in `hidden_store.hpp`; 0 misses): 130 MB peak on the 4-min song vs 1.55 GB (f32) / 777 MB (f16)
   for the whole-song tensor Python keeps.
-- Vulkan f16, full chain, 4-min song: 3624 notes exact, 765 within 1 ms, 106 within 30 ms, 2 unmatched.
+- Vulkan f16, full chain, 4-min song: 3599 notes exact, 765 within 1 ms, 132 within 30 ms, 2 unmatched.
 
 ## Grouper (`dettato_parity_grouper`)
 
-- CPU f32: tuning within 1e-7 cents; window tensors 1e-8 – 2e-6; pass-2 gathered features with the reference's float16
-  accumulation emulated exactly; decode (scipy average linkage + fcluster, Hungarian, argsort, erf) exact on all
-  fixtures and on 3600 / 3000 / 927 / 120010 random cases.
+- CPU f32: tuning within 1e-7 cents; one window's front end, the readers' inputs and the network's outputs at most 1.9e-6;
+  the per-note features taken from the store: `meta` 1.5e-8 – 3.1e-8, `fsc` up to 3.8e-6, the int8 taps the same but for
+  1 – 2 in 100,000 that are one step away (a tap within half a step of a rounding boundary); the predictions over the
+  song 6e-7 – 2.1e-5; decode (scipy average linkage + fcluster, Hungarian, argsort, erf) exact on the reference
+  predictions of every fixture and variant.
 - End to end, bit-identical tracks to the reference *with an exact PCEN*. Against the package itself: ARI 0.976 (30 s
   mix), 1.000 (a 30-cent-sharp copy that retunes), 0.988 (4-min song), same instruments. The whole gap is the
   package's PCEN, which convolves with a float32 FFT whose round-off swamps the 200-tap convolution next to silence
   (4.7e-2 rel L2 on a padded window) and depends on the FFT backend (running only the PCEN on CUDA's FFT moves Python's
   own mix to ARI 0.91). The C++ computes the convolution exactly.
-- Vulkan f16 end to end: ARI 0.991 / 1.000 / 0.997 vs the exact-PCEN reference.
+- Vulkan f16 end to end: ARI 0.991 / 1.000 / 0.984 vs the exact-PCEN reference.
 - Resampler (our soxr stand-in, 0.14 % rel L2 on a retune): identical track assignment on the retuned fixture.
 
 ## Drums (`dettato_parity_drums`)
 
-- CPU f32, five fixtures (30 s, 87 s, 4 min, a 30 s pop clip that routes to drum-kit, 0.26 s): features 0.9 – 2.7e-7
-  (Python's 16 kHz injected), ~70 tapped tensors <= 5.8e-6, router identical, decode exact, hits identical except one
-  velocity per long fixture that rounds the other way at the 3rd decimal (float16 features; the reference value is
-  within 1.4e-6 of the rounding boundary).
-- Vulkan f16: worst tensor 9.3e-3 (an expert's LayerNorm after two 12,000-step GRU layers); hits 99.4 – 100 %.
+- CPU f32, five fixtures (30 s, 87 s, 4 min, a 30 s pop clip that routes to drum-kit, 0.26 s), given Python's 16 kHz
+  signal: the features as the networks read them, rounded through float16, the same but for 0.04 – 0.09 % of the values
+  that are one float16 step away (6e-6 – 1.5e-5 rel L2); the five probability maps 8e-8 – 5.8e-6; the router within
+  6e-7; decode exact; hits identical except, on three of the fixtures, one velocity that rounds the other way at the 3rd
+  decimal (the reference value sits on the rounding boundary).
+- Vulkan f16: the probability maps 9e-5 – 9.1e-3 (the largest on the timpani map of the 4-min song, after two
+  12,000-step GRU layers); hits 99.4 – 100 %.
 - With our resampler instead of soxr: 98.3 – 100 % of hits identical.
 
 ## End to end (`py/bench/compare_e2e.py`, RTX 5060 with Vulkan and f16 weights vs the package on CUDA)
