@@ -5,7 +5,6 @@
 // folding, absorb_small, track-head naming with expected credit, merging. scipy's linkage / fcluster /
 // linear_sum_assignment are ported so ties break the same way.
 
-#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -44,46 +43,19 @@ struct TrackHeadLayer {
     std::vector<double> w, b;
 };
 
-/** The decode's intermediate labels, for the parity tests (the Python variables of the same names). */
-struct GroupDecodeTrace {
-    std::vector<int64_t> tracklets; // (n,) group_chain
-    std::vector<int64_t> agglo; // (n,) group_tracklet
-    std::vector<int64_t> idx; // notes with a track
-    std::vector<int64_t> refined; // (len idx,) inv after the refine passes
-    std::vector<int64_t> folded; // inv after folding the small tracks
-    std::vector<int64_t> absorbed; // inv after absorb_small
-};
+/** The decoded tracks: each an instrument's index and the ids of its notes, ascending. */
+using NoteGroups = std::vector<std::pair<int, std::vector<int>>>;
 
 /**
- * decode(P, (on, off, pitch), th, **params) -> [(instrument index, sorted note ids)] in the order Python's dict yields them.
+ * decode(P, (on, off, pitch), th, **params) -> the tracks in the order Python's dict yields them.
  * credit: (K, K) row-major CREDIT matrix (predicted, true).
  */
-std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions& P,
-                                                          const std::vector<double>& on,
-                                                          const std::vector<double>& off,
-                                                          const std::vector<double>& pitch,
-                                                          const std::vector<TrackHeadLayer>& th,
-                                                          const GroupDecodeParams& prm,
-                                                          const std::vector<double>& credit,
-                                                          GroupDecodeTrace* trace = nullptr);
-
-/** scipy fcluster(linkage(y, "average"), t, "distance") - 1. y: condensed distances of m points (m (m - 1) / 2). */
-std::vector<int> fclusterAverage(const std::vector<double>& y, int m, double t);
-
-/** scipy linear_sum_assignment(cost) (minimise), cost (nr, nc) row-major -> (row_ind, col_ind). */
-void linearSumAssignment(
-    const std::vector<double>& cost, int nr, int nc, std::vector<int>& rows, std::vector<int>& cols);
-
-/**
- * The condensed distances decode._cluster hands to scipy for one window (float32 arithmetic as numpy does it, returned as
- * float64): 1 - e e^T + lam (1 - p p^T) with p row-normalised, clipped at 0.
- */
-std::vector<double> groupWindowDistances(const GroupWindow& w, int E, int K, double lam);
-
-/** np.argsort(a) as numpy 2.4 runs it on an AVX2 x86-64 CPU (Intel x86-simd-sort; not stable), NaN-free float64. */
-std::vector<int64_t> npArgsort(const std::vector<double>& a);
-
-/** scipy.special.erf (Cephes' erf, which is not the C library's). */
-double scipyErf(double x);
+NoteGroups groupDecode(const GroupPredictions& P,
+                       const std::vector<double>& on,
+                       const std::vector<double>& off,
+                       const std::vector<double>& pitch,
+                       const std::vector<TrackHeadLayer>& th,
+                       const GroupDecodeParams& prm,
+                       const std::vector<double>& credit);
 
 } // namespace dtt

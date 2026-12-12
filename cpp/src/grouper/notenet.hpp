@@ -8,9 +8,7 @@
 // Layout: LaneFront runs channels-last, ne [C, lane, frame, window]; note tensors are ne [d, note, window].
 
 #include <cstdint>
-#include <map>
 #include <memory>
-#include <string>
 #include <vector>
 
 #include <ggml.h>
@@ -83,16 +81,15 @@ public:
                   const float* X,
                   const float* P) const;
 
-    /** Runs the batch. debug keeps the intermediate tensors readable through debug(). */
-    void run(const Inputs& in, bool debug = false);
+    /** Runs the batch. */
+    void run(const Inputs& in);
     /** Frees the graph and its compute buffer; the next run() builds them again. */
     void release();
     /** After run(): ne [outDim, N, B] (inst logits, raw emb, keep) and ne [d, N, B] (the ln_out output "h"). */
     void heads(std::vector<float>& out) const;
     void hidden(std::vector<float>& out) const;
 
-    std::vector<std::string> debugNames() const;
-    void debug(const std::string& name, std::vector<float>& out, std::vector<int64_t>& ne) const;
+    /** The graph's compute buffer (device memory on a GPU) and its size in nodes; 0 before the first run(). */
     size_t computeBytes() const;
     int nodes() const;
 
@@ -101,7 +98,7 @@ private:
     struct LBlockW;
     struct LAttnW;
     struct BlockW;
-    void build(int B, int N, int Tf, bool debug);
+    void build(int B, int N, int Tf);
     ggml_tensor* lblock(ggml_context* ctx, ggml_tensor* x, const LBlockW& w, int dil);
     ggml_tensor* lattn(ggml_context* ctx, ggml_tensor* x, const LAttnW& w);
     ggml_tensor* block(ggml_context* ctx, Graph& g, ggml_tensor* x, const BlockW& w, int N, int B);

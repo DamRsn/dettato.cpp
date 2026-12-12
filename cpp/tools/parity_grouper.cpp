@@ -1,11 +1,21 @@
 // Parity of the C++ grouper against the PyTorch reference dumps (py/dump_refs_grouper.py).
 //
 //   dettato_parity_grouper MODEL.gguf REFS_GROUPER/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X]
-//                          [--stages cases,tuning,window,features,store,predict,decode,e2e,sensitivity] [--variant f16_exactpcen]
+//                          [--stages tuning,window,features,predict,decode,e2e,hops,sensitivity] [--variant f16_exactpcen]
 //
-// Stage by stage on reference inputs (tensors: relative L2 <= --tol; decode: exact), then end to end from the audio and
-// the reference input notes (track assignment: adjusted Rand index, names, note counts). Exit status 0 when every
-// checked item passes.
+// What each step of the stage produces, against the reference (tensors: relative L2 <= --tol; decode: exact), then end
+// to end from the audio and the reference input notes (track assignment: adjusted Rand index, names, note counts).
+// Exit status 0 when every checked item passes.
+//
+//   tuning       the tuning estimate; our resampler against the reference's retuned audio (reported)
+//   window       one window of notes: the front end, the readers' inputs, the network's outputs
+//   features     the transcriber's pass on the reference's (retuned) audio into the grouper's store, and the per-note
+//                inputs gathered from it
+//   predict      the network over the song on the reference features, then the decode and the tracks
+//   decode       the decode on the reference predictions
+//   e2e          from the audio and the input notes to the tracks, the steps the pipeline runs
+//   hops         (not by default) a pass at hop 0.25 gives the store the same features as the pipeline's hop 0.5
+//   sensitivity  (not by default) the decode of the reference predictions with noise added
 
 #include <algorithm>
 #include <chrono>
@@ -24,7 +34,7 @@
 #include "backend.hpp"
 #include "common.hpp"
 #include "dsp/resample.hpp"
-#include "decode_check.hpp"
+#include "grouper/decode.hpp"
 #include "grouper/front.hpp"
 #include "grouper/grouper.hpp"
 #include "grouper/notenet.hpp"
@@ -75,6 +85,7 @@ double report(const std::string& name, const std::vector<float>& ours, const npy
         g_fail++;
         return INFINITY;
     }
+
     const Stat s = compare(ours.data(), ref.data.data(), n);
     const char* verdict = tol < 0 ? "(report)" : (s.rel_l2 <= tol ? "ok" : "FAIL");
     if (tol >= 0 && s.rel_l2 > tol) {
@@ -104,15 +115,14 @@ bool exists(const std::string& p)
     return fs::exists(p);
 }
 
-/** ours channels-last [C, P, T] -> torch (C, T, P). */
-std::vector<float> clToTorch(const std::vector<float>& x, int64_t C, int64_t P, int64_t T)
+double secs(std::chrono::steady_clock::time_point t0)
 {
-    std::vector<float> o(static_cast<size_t>(C * P * T));
-    for (int64_t c = 0; c < C; c++)
-        for (int64_t t = 0; t < T; t++)
-            for (int64_t p = 0; p < P; p++)
-                o[(c * T + t) * P + p] = x[c + C * (p + P * t)];
-    return o;
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+std::vector<int64_t> i64(const npy::Array& a)
+{
+    return std::vector<int64_t>(a.data.begin(), a.data.end());
 }
 
 /** Adjusted Rand index of two labelings (sklearn's adjusted_rand_score). */
@@ -122,6 +132,7 @@ double ari(const std::vector<int64_t>& a, const std::vector<int64_t>& b)
     if (n != b.size() || n == 0) {
         return NAN;
     }
+
     std::map<std::pair<int64_t, int64_t>, double> nij;
     std::map<int64_t, double> ai, bj;
     for (size_t i = 0; i < n; i++) {
@@ -129,6 +140,7 @@ double ari(const std::vector<int64_t>& a, const std::vector<int64_t>& b)
         ai[a[i]] += 1;
         bj[b[i]] += 1;
     }
+
     auto c2 = [](double x) { return x * (x - 1) / 2; };
     double s = 0, sa = 0, sb = 0;
     for (auto& [k, v]: nij) {
@@ -147,9 +159,33 @@ double ari(const std::vector<int64_t>& a, const std::vector<int64_t>& b)
     return mx == expct ? 1.0 : (s - expct) / (mx - expct);
 }
 
-std::vector<int64_t> i64(const npy::Array& a)
+/** The share of positions where two labelings agree. */
+double sameShare(const std::vector<int64_t>& a, const std::vector<int64_t>& b)
 {
-    return std::vector<int64_t>(a.data.begin(), a.data.end());
+    size_t k = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+        k += a[i] == b[i];
+    }
+    return static_cast<double>(k) / std::max<size_t>(b.size(), 1);
+}
+
+/** Per note (the features' order): the decoded track it is in and that track's instrument, -1 for a note in none. */
+struct Labels {
+    std::vector<int64_t> track, inst;
+};
+
+Labels labelsOf(const NoteGroups& groups, int n)
+{
+    Labels l;
+    l.track.assign(n, -1);
+    l.inst.assign(n, -1);
+    for (size_t g = 0; g < groups.size(); g++) {
+        for (int i: groups[g].second) {
+            l.track[i] = static_cast<int64_t>(g);
+            l.inst[i] = groups[g].first;
+        }
+    }
+    return l;
 }
 
 /** "name count, name count, ..." of tracks. */
@@ -205,6 +241,7 @@ void compareTracks(const char* what,
             ntot++;
         }
     }
+
     const bool ok = same && ntp == ntot && nvel == ntot;
     if (must_match && !ok) {
         g_fail++;
@@ -250,6 +287,7 @@ Fixture loadFixture(const std::string& dir)
     return f;
 }
 
+/** The reference's per-note inputs (<fixture>/feats). */
 GroupFeatures refFeatures(const std::string& fd, bool f32acc)
 {
     GroupFeatures g;
@@ -262,9 +300,168 @@ GroupFeatures refFeatures(const std::string& fd, bool f32acc)
     return g;
 }
 
-double secs(std::chrono::steady_clock::time_point t0)
+/** Input notes on the retuned audio's time axis. */
+std::vector<std::array<double, 3>> onRetuned(const std::vector<std::array<double, 3>>& notes, double r)
 {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::vector<std::array<double, 3>> out = notes;
+    for (auto& q: out) {
+        q[0] /= r;
+        q[1] /= r;
+    }
+    return out;
+}
+
+/**
+ * The per-note inputs as the pipeline makes them: one transcriber pass on y with the grouper's store as its sink, then
+ * the gather from the store. seconds: the pass, the gather.
+ */
+GroupFeatures songFeatures(const Grouper& gr,
+                           Transcriber& tr,
+                           const std::vector<float>& y,
+                           const std::vector<std::array<double, 3>>& notes_y,
+                           double hop,
+                           double seconds[2])
+{
+    auto store = gr.makeStoreSink();
+    Maps maps2;
+    Transcriber::RunOptions ro;
+    ro.hop_frac = hop;
+    ro.sink = store.get();
+    ro.tap_mask = (1u << TapSink::HIDDEN) | (1u << TapSink::STEM);
+    ro.sub_maps = &maps2;
+    ro.sub_step = 64000;
+
+    auto t0 = std::chrono::steady_clock::now();
+    tr.run(y.data(), y.size(), ro);
+    seconds[0] = secs(t0);
+
+    t0 = std::chrono::steady_clock::now();
+    GroupFeatures f = gr.featuresFromStore(y.data(), y.size(), notes_y, *store, maps2, tr);
+    seconds[1] = secs(t0);
+    return f;
+}
+
+/** Loads Grouper.predict's outputs as py/dump_refs_grouper.py writes them (<fixture>/pred). */
+GroupPredictions loadPredictions(const std::string& pd,
+                                 std::vector<double>& on,
+                                 std::vector<double>& off,
+                                 std::vector<double>& pitch)
+{
+    GroupPredictions P;
+    const auto probs = npy::load(pd + "/probs.npy"), emb = npy::load(pd + "/emb.npy"), h = npy::load(pd + "/h.npy");
+    P.n = static_cast<int>(probs.shape[0]);
+    P.K = static_cast<int>(probs.shape[1]);
+    P.E = static_cast<int>(emb.shape[1]);
+    P.D = static_cast<int>(h.shape[1]);
+    P.W = npy::load(pd + "/W.npy").data[0];
+    P.probs = probs.f32();
+    P.emb = emb.f32();
+    P.h = h.f32();
+
+    const auto t0 = npy::load(pd + "/win_t0.npy");
+    const auto woff = i64(npy::load(pd + "/win_off.npy")), sel = i64(npy::load(pd + "/win_sel.npy"));
+    const auto we = npy::load(pd + "/win_emb.npy"), wp = npy::load(pd + "/win_probs.npy");
+    for (size_t w = 0; w + 1 < woff.size(); w++) {
+        GroupWindow g;
+        g.t0 = t0.data[w];
+        for (int64_t i = woff[w]; i < woff[w + 1]; i++) {
+            g.sel.push_back(static_cast<int>(sel[i]));
+        }
+        g.emb.assign(we.data.begin() + woff[w] * P.E, we.data.begin() + woff[w + 1] * P.E);
+        g.probs.assign(wp.data.begin() + woff[w] * P.K, wp.data.begin() + woff[w + 1] * P.K);
+        P.wins.push_back(std::move(g));
+    }
+
+    on = npy::load(pd + "/notes_on.npy").data;
+    off = npy::load(pd + "/notes_off.npy").data;
+    pitch = npy::load(pd + "/notes_pitch.npy").data;
+    return P;
+}
+
+/** Exact comparison of two integer arrays; prints the first difference. Returns 1 on mismatch. */
+int compareExact(const char* name, const std::vector<int64_t>& ours, const std::vector<int64_t>& ref)
+{
+    size_t diff = 0, first = SIZE_MAX;
+    const size_t n = std::min(ours.size(), ref.size());
+    for (size_t i = 0; i < n; i++) {
+        if (ours[i] != ref[i]) {
+            diff++;
+            if (first == SIZE_MAX) {
+                first = i;
+            }
+        }
+    }
+
+    const bool ok = ours.size() == ref.size() && diff == 0;
+    std::printf("  %-10s %7zu values  %s", name, ref.size(), ok ? "exact" : "MISMATCH");
+    if (!ok) {
+        std::printf(" (sizes ours %zu ref %zu, %zu differ", ours.size(), ref.size(), diff);
+        if (first != SIZE_MAX) {
+            std::printf(", first at %zu: ours %lld ref %lld",
+                        first,
+                        static_cast<long long>(ours[first]),
+                        static_cast<long long>(ref[first]));
+        }
+        std::printf(")");
+    }
+    std::printf("\n");
+    return ok ? 0 : 1;
+}
+
+/**
+ * groupDecode on <fixture>/pred with the track head, the credit matrix and the parameters of <fixture>/decode: the
+ * tracks, their instruments and their notes must be the reference's. Returns the number of mismatches.
+ */
+int checkDecode(const std::string& fixture_dir)
+{
+    const std::string pd = fixture_dir + "/pred", dd = fixture_dir + "/decode";
+    std::vector<double> on, off, pitch;
+    const GroupPredictions P = loadPredictions(pd, on, off, pitch);
+
+    std::vector<TrackHeadLayer> th;
+    for (int i = 0; exists(dd + "/th_w" + std::to_string(i) + ".npy"); i++) {
+        const auto w = npy::load(dd + "/th_w" + std::to_string(i) + ".npy"),
+                   b = npy::load(dd + "/th_b" + std::to_string(i) + ".npy");
+        TrackHeadLayer L;
+        L.out = static_cast<int>(w.shape[0]);
+        L.in = static_cast<int>(w.shape[1]);
+        L.w = w.data;
+        L.b = b.data;
+        th.push_back(std::move(L));
+    }
+    const auto credit = npy::load(dd + "/credit.npy").data;
+    const auto pv = npy::load(dd + "/params.npy").data;
+    GroupDecodeParams prm;
+    prm.tau = pv[0];
+    prm.tau2 = pv[1];
+    prm.lam = pv[2];
+    prm.min_notes = static_cast<int>(pv[3]);
+    prm.refine = static_cast<int>(pv[4]);
+    prm.alpha = pv[5];
+    prm.ec = pv[6] != 0;
+    prm.merge = pv[7] != 0;
+    prm.absorb = pv[8];
+    prm.absorb_frac = pv[9];
+
+    std::printf("  %d notes, %zu windows\n", P.n, P.wins.size());
+    const NoteGroups groups = groupDecode(P, on, off, pitch, th, prm, credit);
+    std::vector<int64_t> gk, goff {0}, gids;
+    for (const auto& [k, ids]: groups) {
+        gk.push_back(k);
+        gids.insert(gids.end(), ids.begin(), ids.end());
+        goff.push_back(static_cast<int64_t>(gids.size()));
+    }
+
+    int fails = 0;
+    fails += compareExact("groups_k", gk, i64(npy::load(dd + "/groups_k.npy")));
+    fails += compareExact("groups_off", goff, i64(npy::load(dd + "/groups_off.npy")));
+    fails += compareExact("groups_ids", gids, i64(npy::load(dd + "/groups_ids.npy")));
+    std::printf("  -> %zu tracks:", groups.size());
+    for (const auto& [k, ids]: groups) {
+        std::printf(" %d(%zu)", k, ids.size());
+    }
+    std::printf("  %s\n", fails ? "MISMATCH" : "identical to the reference");
+    return fails;
 }
 } // namespace
 
@@ -273,13 +470,14 @@ int main(int argc, char** argv)
     if (argc < 3) {
         std::fprintf(stderr,
                      "usage: %s MODEL.gguf REFS_GROUPER/<fixture> [--device cpu|gpu|N] [--threads N] [--tol X] "
-                     "[--stages cases,tuning,window,features,store,predict,decode,e2e,sensitivity] [--variant NAME]\n",
+                     "[--stages tuning,window,features,predict,decode,e2e,hops,sensitivity] [--variant NAME]\n",
                      argv[0]);
         return 2;
     }
+
     const std::string model = argv[1], dir = argv[2];
     g_tol = std::stod(arg(argc, argv, "--tol", "1e-4"));
-    const std::string stages_s = arg(argc, argv, "--stages", "cases,tuning,window,features,predict,decode,e2e");
+    const std::string stages_s = arg(argc, argv, "--stages", "tuning,window,features,predict,decode,e2e");
     std::set<std::string> stages;
     for (size_t a = 0, b; a < stages_s.size(); a = b + 1) {
         b = stages_s.find(',', a);
@@ -289,6 +487,7 @@ int main(int argc, char** argv)
         stages.insert(stages_s.substr(a, b - a));
     }
     const std::string variant = arg(argc, argv, "--variant", "f16_exactpcen");
+
     try {
         Backend be(arg(argc, argv, "--device", "cpu"), std::stoi(arg(argc, argv, "--threads", "0")));
         const bool gpu = !be.isCpu();
@@ -303,13 +502,6 @@ int main(int argc, char** argv)
                     fx.audio.size() / 16000.0,
                     fx.notes.size(),
                     fx.r);
-
-        // ---------------------------------------------------------------- the decode's scipy / numpy ports (random cases)
-        const std::string cases = (fs::path(dir).parent_path() / "cases").string();
-        if (stages.count("cases") && exists(cases)) {
-            std::printf("[cases] %s\n", cases.c_str());
-            g_fail += decode_check::checkClusterCases(cases);
-        }
 
         // ---------------------------------------------------------------- tuning + resampler
         if (stages.count("tuning")) {
@@ -335,6 +527,7 @@ int main(int argc, char** argv)
                 r,
                 ok ? "ok" : "FAIL",
                 ms);
+
             if (exists(dir + "/retuned.npy")) {
                 const auto t1 = std::chrono::steady_clock::now();
                 const auto y = resample(fx.audio.data(), fx.audio.size(), 16000.0, 16000.0 / tun.data[3], be.threads());
@@ -349,12 +542,14 @@ int main(int argc, char** argv)
             }
         }
 
-        // ---------------------------------------------------------------- one window, stage by stage
+        // ---------------------------------------------------------------- one window: front end, readers, network
         if (stages.count("window") && exists(dir + "/win/X.npy")) {
             std::printf("[window] %s/win\n", dir.c_str());
             const std::string wd = dir + "/win";
             const GroupFront& fr = gr.front();
             NoteNet& net = gr.net();
+
+            // the front end on the window's audio
             const auto audio = npy::load(wd + "/audio.npy").f32();
             const int Tf = static_cast<int>(audio.size() / GroupFront::HOP);
             const int C = fr.channels(), F = fr.bins(), NE = fr.extBins();
@@ -373,7 +568,7 @@ int main(int argc, char** argv)
             report("X vs reference (FFT PCEN)", X, npy::load(wd + "/X.npy"), -1);
             std::printf("  (front, one thread: log HCQT %.0f ms, PCEN %.0f ms)\n", t_hcqt * 1e3, t_pcen * 1e3);
 
-            // the network on the reference inputs: X and P of the reference front end, the collated notes and taps
+            // the readers' inputs from the reference's front end, collated notes and taps
             const auto Xr = npy::load(wd + "/X.npy").f32(), Pr = npy::load(wd + "/P.npy").f32();
             const auto notes = npy::load(wd + "/notes.npy"), mask = npy::load(wd + "/mask.npy"),
                        feat = npy::load(wd + "/feat.npy");
@@ -406,11 +601,13 @@ int main(int argc, char** argv)
                    npy::load(wd + "/s15_in.npy"),
                    g_tol,
                    static_cast<size_t>(nr) * net.nTaps() * net.tapDim());
+
+            // the network's outputs on those inputs
             t0 = std::chrono::steady_clock::now();
-            net.run(in, true);
+            net.run(in);
             const double t_net = secs(t0);
             t0 = std::chrono::steady_clock::now();
-            net.run(in, true); // again, warm (graph built, buffers allocated, shaders compiled)
+            net.run(in); // again, warm (graph built, buffers allocated, shaders compiled)
             const double t_net2 = secs(t0);
             std::printf(
                 "  window graph: %d nodes, compute buffer %.1f MB; readers %.0f ms, network %.0f ms first / %.0f ms warm\n",
@@ -420,33 +617,7 @@ int main(int argc, char** argv)
                 t_net * 1e3,
                 t_net2 * 1e3);
             std::vector<float> v;
-            std::vector<int64_t> ne;
             const double tol_net = gpu ? -1 : g_tol;
-            for (const char* n: {"lf_y0", "lf_blk0", "lf_attn2", "lf_attn5"}) {
-                net.debug(n, v, ne);
-                report(n, clToTorch(v, ne[0], ne[1], ne[2]), npy::load(wd + "/" + n + ".npy"), tol_net);
-            }
-            for (const char* n: {"lf_at_on", "lf_mean"}) {
-                net.debug(n, v, ne);
-                report(n, v, npy::load(wd + "/" + n + ".npy"), tol_net, static_cast<size_t>(nr) * ne[0]);
-            }
-            for (const char* n: {"lanes",
-                                 "hd",
-                                 "prof",
-                                 "x_note",
-                                 "s15",
-                                 "tok",
-                                 "ln_in",
-                                 "blk0",
-                                 "blk1",
-                                 "blk2",
-                                 "blk3",
-                                 "blk4",
-                                 "blk5",
-                                 "blk6"}) {
-                net.debug(n, v, ne);
-                report(n, v, npy::load(wd + "/" + n + ".npy"), tol_net, nd);
-            }
             net.hidden(v);
             report("h (ln_out)", v, npy::load(wd + "/h.npy"), tol_net, nd);
             net.heads(v);
@@ -469,6 +640,7 @@ int main(int argc, char** argv)
             report("inst logits", inst, npy::load(wd + "/inst.npy"), tol_net, inst.size());
             report("emb", emb, npy::load(wd + "/emb.npy"), tol_net, emb.size());
             report("keep", keep, npy::load(wd + "/keep.npy"), tol_net, keep.size());
+
             // the argmax of the instrument logits
             const auto ir = npy::load(wd + "/inst.npy");
             int agree = 0;
@@ -480,141 +652,88 @@ int main(int argc, char** argv)
             std::printf("  instrument argmax agreement %d / %d\n", agree, nr);
         }
 
-        // ---------------------------------------------------------------- pass 2 + gather
+        // ---------------------------------------------------------------- the pass, the store, the gather
         Transcriber tr(mf, be, 4, LaneNet::Taps {true, true});
-        std::vector<std::array<double, 3>> nin = fx.notes;
-        for (auto& q: nin) {
-            q[0] /= fx.r;
-            q[1] /= fx.r;
-        }
+        const std::vector<std::array<double, 3>> nin = onRetuned(fx.notes, fx.r);
+        GroupFeatures f_ref_audio; // of the features stage: the e2e stage starts from the same audio and notes
+        bool have_f_ref_audio = false;
         if (stages.count("features")) {
-            std::printf("[features] pass 2 on the reference (retuned) audio + gather\n");
+            std::printf(
+                "[features] one transcriber pass on the reference (retuned) audio into the store, then the gather\n");
             const std::string fd = dir + "/feats";
-            for (int f32 = 0; f32 < 2; f32++) {
-                Grouper::Debug dbg;
-                dbg.taps_f32 = f32 != 0;
-                gr.debug = &dbg;
-                const auto t0 = std::chrono::steady_clock::now();
-                const GroupFeatures f = gr.features(fx.y.data(), fx.y.size(), nin, tr);
-                const double s = secs(t0);
-                gr.debug = nullptr;
-                std::printf(" taps accumulated in %s (%.2f s):\n", f32 ? "float32" : "float16 as the reference", s);
-                const double tol = gpu ? -1 : g_tol;
-                if (!f32) {
-                    const auto meta = npy::load(fd + "/meta.npy");
-                    report("meta", f.meta, meta, tol);
-                    size_t same = 0;
-                    for (size_t i = 0; i < meta.size(); i++) {
-                        same += static_cast<double>(f.meta[i]) == meta.data[i];
-                    }
-                    std::printf("  meta: %zu / %zu values bit-identical\n", same, meta.size());
-                }
-                report(f32 ? "X (float32 taps)" : "X (float16 taps)",
-                       f.X,
-                       npy::load(fd + (f32 ? "/X_f32acc.npy" : "/X.npy")),
-                       tol);
-                const auto q = npy::load(fd + (f32 ? "/feat_f32acc.npy" : "/feat.npy"));
-                size_t eq = 0, d1 = 0;
-                int dmax = 0;
+            double s[2];
+            f_ref_audio = songFeatures(gr, tr, fx.y, nin, 0.5, s);
+            have_f_ref_audio = true;
+            const GroupFeatures& f = f_ref_audio;
+            std::printf("  pass at hop 0.5: %.2f s; gather: %.2f s\n", s[0], s[1]);
+
+            const double tol = gpu ? -1 : g_tol;
+            const auto meta = npy::load(fd + "/meta.npy");
+            report("meta", f.meta, meta, tol);
+            size_t same = 0;
+            for (size_t i = 0; i < meta.size() && i < f.meta.size(); i++) {
+                same += static_cast<double>(f.meta[i]) == meta.data[i];
+            }
+            std::printf("  meta: %zu / %zu values bit-identical\n", same, meta.size());
+
+            // the taps as the model reads them: int8 per row and the row's scale. An int8 one off is a tap within half a
+            // step of a rounding boundary.
+            const auto q = npy::load(fd + "/feat.npy");
+            size_t eq = 0, d1 = 0;
+            int dmax = 0;
+            if (q.size() != f.feat.size()) {
+                std::printf("  int8 taps: SIZE MISMATCH ours %zu ref %zu\n", f.feat.size(), q.size());
+                g_fail++;
+            } else {
                 for (size_t i = 0; i < q.size(); i++) {
                     const int d = std::abs(static_cast<int>(f.feat[i]) - static_cast<int>(q.data[i]));
                     eq += d == 0;
                     d1 += d == 1;
                     dmax = std::max(dmax, d);
                 }
-                std::printf("  int8 taps: %.5f equal, %.5f off by 1, max diff %d\n",
-                            static_cast<double>(eq) / q.size(),
-                            static_cast<double>(d1) / q.size(),
-                            dmax);
-                report("fsc", f.fsc, npy::load(fd + (f32 ? "/fsc_f32acc.npy" : "/fsc.npy")), tol);
-                if (!f32) {
-                    // the float16 reference vs our float32 accumulation, for scale
-                    report("(ref float16 X vs ref float32 X)",
-                           npy::load(fd + "/X.npy").f32(),
-                           npy::load(fd + "/X_f32acc.npy"),
-                           -1);
-                }
+                const double share = static_cast<double>(eq) / std::max<size_t>(q.size(), 1);
+                const bool ok = dmax <= 1 && share >= 0.999;
+                g_fail += gpu || ok ? 0 : 1;
+                std::printf("  int8 taps: %.5f equal, %.5f off by 1, max diff %d  %s\n",
+                            share,
+                            static_cast<double>(d1) / std::max<size_t>(q.size(), 1),
+                            dmax,
+                            gpu ? "(report)" : (ok ? "ok" : "FAIL"));
             }
+            report("fsc", f.fsc, npy::load(fd + "/fsc.npy"), tol);
         }
 
-        // ---------------------------------------------------------------- single pass: features from pass 1's store
-        if (stages.count("store")) {
-            std::printf("[store] featuresFromStore (one transcriber pass on y) vs features() (its own hop-0.5 pass)\n");
-            const unsigned taps = (1u << TapSink::HIDDEN) | (1u << TapSink::STEM);
-            auto t0 = std::chrono::steady_clock::now();
-            const GroupFeatures f0 = gr.features(fx.y.data(), fx.y.size(), nin, tr);
-            std::printf("  features(): %.2f s (pass 2 + gather)\n", secs(t0));
-            for (double hop: {0.5, 0.25}) {
-                auto store = gr.makeStoreSink();
-                Maps maps2;
-                Transcriber::RunOptions ro;
-                ro.hop_frac = hop;
-                ro.sink = store.get();
-                ro.tap_mask = taps;
-                ro.sub_maps = &maps2;
-                ro.sub_step = 64000;
-                t0 = std::chrono::steady_clock::now();
-                tr.run(fx.y.data(), fx.y.size(), ro);
-                const double t_pass1 = secs(t0);
-                Grouper::Debug dbg;
-                gr.debug = &dbg;
-                t0 = std::chrono::steady_clock::now();
-                const GroupFeatures f1 = gr.featuresFromStore(fx.y.data(), fx.y.size(), nin, *store, maps2, tr);
-                const double t_fs = secs(t0);
-                gr.debug = nullptr;
-                auto bitsEq = [](const std::vector<float>& a, const std::vector<float>& b) {
-                    size_t k = 0;
-                    for (size_t i = 0; i < std::min(a.size(), b.size()); i++) {
-                        k += std::memcmp(&a[i], &b[i], sizeof(float)) == 0;
-                    }
-                    return k;
-                };
-                size_t feq = 0;
-                for (size_t i = 0; i < std::min(f0.feat.size(), f1.feat.size()); i++) {
-                    feq += f0.feat[i] == f1.feat[i];
+        // ---------------------------------------------------------------- the store at another hop
+        if (stages.count("hops")) {
+            std::printf("[hops] the features from a pass at hop 0.25 against those from a pass at hop 0.5\n");
+            double s[2];
+            const GroupFeatures f0 = have_f_ref_audio ? f_ref_audio : songFeatures(gr, tr, fx.y, nin, 0.5, s);
+            const GroupFeatures f1 = songFeatures(gr, tr, fx.y, nin, 0.25, s);
+            auto bitsEq = [](const std::vector<float>& a, const std::vector<float>& b) {
+                size_t k = 0;
+                for (size_t i = 0; i < std::min(a.size(), b.size()); i++) {
+                    k += std::memcmp(&a[i], &b[i], sizeof(float)) == 0;
                 }
-                const size_t meq = bitsEq(f0.meta, f1.meta), seq = bitsEq(f0.fsc, f1.fsc), xeq = bitsEq(f0.X, f1.X);
-                const bool ok = f0.n == f1.n && meq == f0.meta.size() && feq == f0.feat.size() && seq == f0.fsc.size()
-                                && xeq == f0.X.size() && f1.meta.size() == f0.meta.size()
-                                && f1.feat.size() == f0.feat.size();
-                g_fail += ok ? 0 : 1;
-                std::printf(
-                    "  pass 1 at hop %.2f: %.2f s; store: %d hop-0.5 windows used, weight sum %s, H pairs %zu, S pairs %zu, "
-                    "kept %.1f MB, peak %.1f MB\n",
-                    hop,
-                    t_pass1,
-                    dbg.store_windows_seen,
-                    dbg.store_wsum_matches ? "identical" : "DIFFERS",
-                    dbg.store_pairs_h,
-                    dbg.store_pairs_s,
-                    dbg.store_bytes / 1e6,
-                    dbg.store_peak_bytes / 1e6);
-                std::printf("    the notes read %zu H and %zu S pairs (%.0f%% / %.0f%% of the kept ones)\n",
-                            dbg.store_need_h,
-                            dbg.store_need_s,
-                            100.0 * dbg.store_need_h / std::max<size_t>(dbg.store_pairs_h, 1),
-                            100.0 * dbg.store_need_s / std::max<size_t>(dbg.store_pairs_s, 1));
-                std::printf(
-                    "    featuresFromStore %.2f s (gather %.3f s, recompute %.2f s): %d / %d notes recomputed over %d / %d windows\n",
-                    t_fs,
-                    dbg.t_store_gather,
-                    dbg.t_store_recompute,
-                    dbg.store_notes_recomputed,
-                    f1.n,
-                    dbg.store_windows_recomputed,
-                    dbg.store_windows_total);
-                std::printf(
-                    "    bit-identical to features(): meta %zu/%zu, feat %zu/%zu, fsc %zu/%zu, taps %zu/%zu  %s\n",
-                    meq,
-                    f0.meta.size(),
-                    feq,
-                    f0.feat.size(),
-                    seq,
-                    f0.fsc.size(),
-                    xeq,
-                    f0.X.size(),
-                    ok ? "ok" : "FAIL");
+                return k;
+            };
+            size_t feq = 0;
+            for (size_t i = 0; i < std::min(f0.feat.size(), f1.feat.size()); i++) {
+                feq += f0.feat[i] == f1.feat[i];
             }
+            const size_t meq = bitsEq(f0.meta, f1.meta), seq = bitsEq(f0.fsc, f1.fsc);
+            const bool ok = f0.n == f1.n && f1.meta.size() == f0.meta.size() && f1.feat.size() == f0.feat.size()
+                            && f1.fsc.size() == f0.fsc.size() && meq == f0.meta.size() && feq == f0.feat.size()
+                            && seq == f0.fsc.size();
+            g_fail += gpu || ok ? 0 : 1;
+            std::printf("  pass at hop 0.25: %.2f s; gather: %.2f s\n", s[0], s[1]);
+            std::printf("  bit-identical: meta %zu/%zu, int8 taps %zu/%zu, fsc %zu/%zu  %s\n",
+                        meq,
+                        f0.meta.size(),
+                        feq,
+                        f0.feat.size(),
+                        seq,
+                        f0.fsc.size(),
+                        gpu ? "(report)" : (ok ? "ok" : "FAIL"));
         }
 
         // ---------------------------------------------------------------- predict + decode on the reference features
@@ -623,58 +742,30 @@ int main(int argc, char** argv)
             std::printf("[predict] on the reference features (float16 taps); target: the %s variant (exact PCEN)\n",
                         variant.c_str());
             const GroupFeatures f = refFeatures(dir + "/feats", variant == "exact");
-            Grouper::Debug dbg;
-            gr.debug = &dbg;
             const auto t0 = std::chrono::steady_clock::now();
             const GroupPredictions P = gr.predict(fx.y.data(), fx.y.size(), f);
             const double s = secs(t0);
-            const auto tracks = gr.tracks(f, P, fx.r, &dbg.trace);
-            gr.debug = nullptr;
             std::printf("  %zu windows, %.2f s\n", P.wins.size(), s);
+
             const double tol = gpu ? -1 : 1e-4;
             report("probs vs " + variant, P.probs, npy::load(vdir + "/pred/probs.npy"), tol);
             report("emb vs " + variant, P.emb, npy::load(vdir + "/pred/emb.npy"), tol);
             report("h vs " + variant, P.h, npy::load(vdir + "/pred/h.npy"), tol);
             report("probs vs ref (FFT PCEN)", P.probs, npy::load(dir + "/pred/probs.npy"), -1);
+
+            const NoteGroups groups = gr.decode(f, P);
+            const Labels ours = labelsOf(groups, f.n);
+            const auto tracks = gr.tracks(f, groups, fx.r);
             const auto lv = i64(npy::load(vdir + "/tracks/labels_track.npy")),
                        lr = i64(npy::load(dir + "/tracks/labels_track.npy"));
             const auto iv = i64(npy::load(vdir + "/tracks/labels_inst.npy")),
                        ir = i64(npy::load(dir + "/tracks/labels_inst.npy"));
-            auto same = [](const std::vector<int64_t>& a, const std::vector<int64_t>& b) {
-                size_t k = 0;
-                for (size_t i = 0; i < a.size(); i++) {
-                    k += a[i] == b[i];
-                }
-                return static_cast<double>(k) / std::max<size_t>(a.size(), 1);
-            };
-            {
-                // where the decode of our predictions departs from the variant's: ARI of every intermediate labelling
-                auto onIdx = [&](const std::vector<int64_t>& idx, const std::vector<int64_t>& lab, size_t n) {
-                    std::vector<int64_t> full(n, -1);
-                    for (size_t q = 0; q < idx.size() && q < lab.size(); q++) {
-                        full[static_cast<size_t>(idx[q])] = lab[q];
-                    }
-                    return full;
-                };
-                const std::string dd = vdir + "/decode/";
-                const auto ridx = i64(npy::load(dd + "idx.npy"));
-                const size_t n = static_cast<size_t>(f.n);
-                std::printf(
-                    "  decode steps vs %s (ARI): tracklets %.4f, agglo %.4f, refined %.4f, folded %.4f, absorbed %.4f\n",
-                    variant.c_str(),
-                    ari(dbg.trace.tracklets, i64(npy::load(dd + "tracklets.npy"))),
-                    ari(dbg.trace.agglo, i64(npy::load(dd + "agglo.npy"))),
-                    ari(onIdx(dbg.trace.idx, dbg.trace.refined, n), onIdx(ridx, i64(npy::load(dd + "refined.npy")), n)),
-                    ari(onIdx(dbg.trace.idx, dbg.trace.folded, n), onIdx(ridx, i64(npy::load(dd + "folded.npy")), n)),
-                    ari(onIdx(dbg.trace.idx, dbg.trace.absorbed, n),
-                        onIdx(ridx, i64(npy::load(dd + "absorbed.npy")), n)));
-            }
             std::printf("  tracks: ARI vs %s %.4f (same instrument %.4f); vs ref %.4f (%.4f)\n",
                         variant.c_str(),
-                        ari(dbg.labels_track, lv),
-                        same(dbg.labels_inst, iv),
-                        ari(dbg.labels_track, lr),
-                        same(dbg.labels_inst, ir));
+                        ari(ours.track, lv),
+                        sameShare(ours.inst, iv),
+                        ari(ours.track, lr),
+                        sameShare(ours.inst, ir));
             std::printf("  ours:     %s\n  %-9s %s\n  ref:      %s\n",
                         trackList(tracks).c_str(),
                         (variant + ":").c_str(),
@@ -684,6 +775,7 @@ int main(int argc, char** argv)
                 compareTracks(("tracks vs " + variant).c_str(), tracks, vdir + "/tracks", names, true);
             }
         }
+
         if (stages.count("sensitivity") && exists(vdir + "/pred/probs.npy")) {
             // how much the decode alone moves when the predictions move by GPU-sized amounts: the variant's predictions
             // with relative noise eps (probabilities, embeddings, h, the windows' values), decoded again
@@ -691,7 +783,7 @@ int main(int argc, char** argv)
             std::printf("[sensitivity] decode of the %s predictions with %.0e relative noise\n", variant.c_str(), eps);
             const GroupFeatures f = refFeatures(dir + "/feats", false);
             std::vector<double> on, off, pitch;
-            const GroupPredictions P0 = decode_check::loadPredictions(vdir + "/pred", on, off, pitch);
+            const GroupPredictions P0 = loadPredictions(vdir + "/pred", on, off, pitch);
             const auto lv = i64(npy::load(vdir + "/tracks/labels_track.npy"));
             std::mt19937_64 rng(1);
             std::normal_distribution<double> nd(0.0, 1.0);
@@ -714,6 +806,7 @@ int main(int argc, char** argv)
                     }
                 }
             };
+
             double amin = 1, asum = 0;
             const int trials = 10;
             std::string sizes;
@@ -726,11 +819,9 @@ int main(int argc, char** argv)
                     jitter(w.emb, P.E, true, true);
                     jitter(w.probs, P.K, false, true);
                 }
-                Grouper::Debug dbg;
-                gr.debug = &dbg;
-                const auto tracks = gr.tracks(f, P, fx.r);
-                gr.debug = nullptr;
-                const double a = ari(dbg.labels_track, lv);
+                const NoteGroups groups = gr.decode(f, P);
+                const auto tracks = gr.tracks(f, groups, fx.r);
+                const double a = ari(labelsOf(groups, f.n).track, lv);
                 amin = std::min(amin, a);
                 asum += a;
                 sizes += format("  trial %d: ARI %.4f  %s\n", t, a, trackList(tracks).c_str());
@@ -742,12 +833,13 @@ int main(int argc, char** argv)
                         asum / trials,
                         amin);
         }
+
         if (stages.count("decode")) {
             for (const std::string v:
                  {std::string(""), std::string("/f16_exactpcen"), std::string("/f32_fftpcen"), std::string("/exact")}) {
                 if (exists(dir + v + "/pred/probs.npy")) {
                     std::printf("[decode] on the reference predictions of %s\n", (dir + v).c_str());
-                    g_fail += decode_check::checkDecodeRefs(dir + v);
+                    g_fail += checkDecode(dir + v);
                 }
             }
         }
@@ -755,59 +847,81 @@ int main(int argc, char** argv)
         // ---------------------------------------------------------------- end to end
         if (stages.count("e2e")) {
             const bool retunes = exists(dir + "/retuned.npy");
-            for (int inject = retunes ? 1 : 0; inject >= 0; inject--) {
-                std::printf("[e2e] Grouper::group from the audio and the input notes%s\n",
-                            retunes ? (inject ? " (Python's retuned audio injected)" : " (our resampler)") : "");
-                Grouper::Debug dbg;
-                if (inject) {
-                    dbg.inject_retuned = true;
-                    dbg.retuned = fx.y;
-                    dbg.r = fx.r;
+            auto t0 = std::chrono::steady_clock::now();
+            const Grouper::Retune rt = gr.retune(fx.audio.data(), fx.audio.size());
+            const double t_retune = secs(t0);
+
+            // with the reference's retuned audio and ratio in place of ours (they differ by the resampler), then ours
+            for (int given = retunes ? 1 : 0; given >= 0; given--) {
+                std::printf("[e2e] from the audio and the input notes%s\n",
+                            retunes ? (given ? " (the reference's retuned audio)" : " (our resampler)") : "");
+                const std::vector<float>& y = given ? fx.y : rt.y;
+                const double r = given ? fx.r : rt.r;
+
+                // the features: those of the features stage when it ran on the same audio and ratio
+                GroupFeatures f;
+                double s[2] = {0, 0};
+                const bool reuse = have_f_ref_audio && r == fx.r && y == fx.y;
+                if (reuse) {
+                    f = f_ref_audio;
+                } else {
+                    f = songFeatures(gr, tr, y, onRetuned(fx.notes, r), 0.5, s);
                 }
-                gr.debug = &dbg;
-                GroupInfo info;
-                const auto t0 = std::chrono::steady_clock::now();
-                const auto tracks = gr.group(fx.audio.data(), fx.audio.size(), fx.notes, tr, &info);
-                const double s = secs(t0);
-                gr.debug = nullptr;
-                std::printf("  %.2f s total: tuning %.2f, resample %.2f, pass 2 %.2f, predict %.2f, decode %.3f\n",
-                            s,
-                            dbg.t_tuning,
-                            dbg.t_resample,
-                            dbg.t_pass2,
-                            dbg.t_predict,
-                            dbg.t_decode);
+
+                t0 = std::chrono::steady_clock::now();
+                const GroupPredictions P = gr.predict(y.data(), y.size(), f);
+                const double t_predict = secs(t0);
+                t0 = std::chrono::steady_clock::now();
+                const NoteGroups groups = gr.decode(f, P);
+                const auto tracks = gr.tracks(f, groups, r);
+                const double t_decode = secs(t0);
+                const Labels ours = labelsOf(groups, f.n);
+
+                if (reuse) {
+                    std::printf(
+                        "  tuning + retune %.2f s, features: those of the features stage, predict %.2f s, decode %.3f s\n",
+                        t_retune,
+                        t_predict,
+                        t_decode);
+                } else {
+                    std::printf("  tuning + retune %.2f s, pass %.2f s, gather %.2f s, predict %.2f s, decode %.3f s\n",
+                                t_retune,
+                                s[0],
+                                s[1],
+                                t_predict,
+                                t_decode);
+                }
                 std::printf("  network compute buffer %.0f MB (batch of up to 4 windows x %d notes)\n",
                             gr.net().computeBytes() / 1e6,
                             gr.maxNotes());
-                std::printf("  info: tuning %.2f c, strength %.3f, retune %.2f c, r %.6f, notes %d -> %d\n",
-                            info.tuning_cents,
-                            info.tuning_strength,
-                            info.retune_cents,
-                            info.retune_ratio,
-                            info.notes_in,
-                            info.notes_out);
+                size_t notes_out = 0;
+                for (const GroupTrack& t: tracks) {
+                    notes_out += t.notes.size();
+                }
+                std::printf("  tuning %.2f c, strength %.3f, retune %.2f c, r %.6f, notes %zu -> %zu\n",
+                            rt.delta,
+                            rt.strength,
+                            rt.shift,
+                            r,
+                            fx.notes.size(),
+                            notes_out);
+
                 const auto lr = i64(npy::load(dir + "/tracks/labels_track.npy")),
                            ir = i64(npy::load(dir + "/tracks/labels_inst.npy"));
                 const auto lv = i64(npy::load(vdir + "/tracks/labels_track.npy")),
                            iv = i64(npy::load(vdir + "/tracks/labels_inst.npy"));
-                size_t si = 0, sv = 0;
-                for (size_t i = 0; i < lr.size() && i < dbg.labels_inst.size(); i++) {
-                    si += dbg.labels_inst[i] == ir[i];
-                    sv += dbg.labels_inst[i] == iv[i];
-                }
                 std::printf("  ARI vs ref %.4f (same instrument %.4f), vs %s %.4f (%.4f)\n",
-                            ari(dbg.labels_track, lr),
-                            static_cast<double>(si) / lr.size(),
+                            ari(ours.track, lr),
+                            sameShare(ours.inst, ir),
                             variant.c_str(),
-                            ari(dbg.labels_track, lv),
-                            static_cast<double>(sv) / lv.size());
+                            ari(ours.track, lv),
+                            sameShare(ours.inst, iv));
                 std::printf("  ours:     %s\n  %-9s %s\n  ref:      %s\n",
                             trackList(tracks).c_str(),
                             (variant + ":").c_str(),
                             refTrackList(vdir + "/tracks", names).c_str(),
                             refTrackList(dir + "/tracks", names).c_str());
-                if (!gpu && (inject || !retunes)) {
+                if (!gpu && (given || !retunes)) {
                     compareTracks(("tracks vs " + variant).c_str(), tracks, vdir + "/tracks", names, false);
                 }
                 compareTracks("tracks vs ref", tracks, dir + "/tracks", names, false);
@@ -817,6 +931,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
+
     std::printf(g_fail ? "%d check(s) FAILED\n" : "all checks passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -459,7 +459,7 @@ std::expected<Transcription, Error>
             lap("grouper features (store)");
             const GroupPredictions P =
                 I.gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
-            tracks = I.gr->tracks(f, P, rt.r);
+            tracks = I.gr->tracks(f, I.gr->decode(f, P), rt.r);
             I.gr->release();
             lap("grouper network + decode");
         }

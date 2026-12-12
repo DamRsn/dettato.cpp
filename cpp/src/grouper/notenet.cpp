@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 #include <ggml-backend.h>
 
@@ -29,14 +30,12 @@ struct NoteNet::BlockW {
 
 struct NoteNet::Graph {
     int B = 0, N = 0, Tf = 0;
-    bool debug = false;
     std::unique_ptr<StaticGraph> g;
     ggml_tensor *X = nullptr, *R = nullptr, *hd = nullptr, *prof = nullptr, *scal = nullptr, *s15 = nullptr;
     ggml_tensor *pitch = nullptr, *rowOn = nullptr, *csOn = nullptr, *csOff = nullptr, *len = nullptr,
                 *csZero = nullptr;
     ggml_tensor *cosv = nullptr, *sinv = nullptr, *mask = nullptr;
     ggml_tensor *heads = nullptr, *hidden = nullptr;
-    std::vector<std::pair<std::string, ggml_tensor*>> dbg;
 };
 
 namespace
@@ -160,28 +159,22 @@ ggml_tensor* NoteNet::block(ggml_context* ctx, Graph& g, ggml_tensor* x, const B
     return ggml_add(ctx, x, linear(ctx, w.ff2_w, w.ff2_b, h));
 }
 
-void NoteNet::build(int B, int N, int Tf, bool debug)
+void NoteNet::build(int B, int N, int Tf)
 {
-    if (mG && mG->B == B && mG->N == N && mG->Tf == Tf && mG->debug == debug) {
+    if (mG && mG->B == B && mG->N == N && mG->Tf == Tf) {
         return;
     }
+
     mG.reset(); // free the previous compute buffer first
     auto G = std::make_unique<Graph>();
     G->B = B;
     G->N = N;
     G->Tf = Tf;
-    G->debug = debug;
     G->g = std::make_unique<StaticGraph>(mBe, MAX_NODES);
     StaticGraph& sg = *G->g;
     ggml_context* ctx = sg.ctx();
     const ModelFile& mf = mMf;
     const int64_t C = mC, P = mP, Tq = frames(Tf), NB = static_cast<int64_t>(N) * B, d = mD;
-    auto mark = [&](ggml_tensor* t, const char* name) {
-        if (debug) {
-            sg.output(t, name);
-            G->dbg.emplace_back(name, t);
-        }
-    };
 
     G->X = sg.input(GGML_TYPE_F32, {mBins, Tf, mInCh, B}, "X");
     G->R = sg.input(GGML_TYPE_F32, {4, P * Tq * B}, "R");
@@ -211,7 +204,6 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
               static_cast<long long>(Tq));
     ggml_tensor* occ = linear(ctx, mf.tensor("gr.lf.occ.w"), mf.tensor("gr.lf.occ.b"), G->R);
     y = ggml_add(ctx, y, ggml_reshape_4d(ctx, occ, C, P, Tq, B));
-    mark(y, "lf_y0");
     for (int i = 0; i < mLaneDepth; i++) {
         const std::string q = format("gr.lf.blk.%d", i);
         y = lblock(ctx,
@@ -224,7 +216,6 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
                             mf.tensor(q + ".pw2.w"),
                             mf.tensor(q + ".pw2.b")},
                    mDil[i]);
-        mark(y, format("lf_blk%d", i).c_str());
         for (int a: mAttnAt) {
             if (a == i) {
                 const std::string r = format("gr.lf.attn.%d", i);
@@ -235,7 +226,6 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
                                   mf.tensor(r + ".out.w"),
                                   mf.tensor(r + ".out.b"),
                                   mf.tensor(r + ".mask")});
-                mark(y, format("lf_attn%d", i).c_str());
             }
         }
     }
@@ -248,27 +238,18 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
     ggml_tensor* cs2 = ggml_reshape_2d(ctx, cs, C, (Tq + 1) * P * B);
     ggml_tensor* mean =
         ggml_div(ctx, ggml_sub(ctx, ggml_get_rows(ctx, cs2, G->csOff), ggml_get_rows(ctx, cs2, G->csOn)), G->len);
-    mark(at_on, "lf_at_on");
-    mark(mean, "lf_mean");
     ggml_tensor* lanes =
         linear(ctx, mf.tensor("gr.lf.read.w"), mf.tensor("gr.lf.read.b"), ggml_concat(ctx, at_on, mean, 0));
-    mark(lanes, "lanes");
 
     // ---- note tokens
     ggml_tensor* hd = mlp2(ctx, mf, "gr.hd.enc", G->hd);
     ggml_tensor* pr = mlp2(ctx, mf, "gr.prof", G->prof);
-    mark(hd, "hd");
-    mark(pr, "prof");
     ggml_tensor* xn =
         ggml_add(ctx, ggml_get_rows(ctx, mf.tensor("gr.pitch_emb"), G->pitch), mlp2(ctx, mf, "gr.feat", G->scal));
-    mark(xn, "x_note");
     ggml_tensor* f = ggml_norm(ctx, G->s15, LN_EPS); // s15_ln per tap (affine folded into s15.0)
     f = mlp2(ctx, mf, "gr.s15", ggml_reshape_2d(ctx, f, static_cast<int64_t>(mTapDim) * mNTaps, NB));
-    mark(f, "s15");
     ggml_tensor* x = ggml_add(ctx, ggml_add(ctx, xn, ggml_add(ctx, ggml_add(ctx, hd, pr), lanes)), f);
-    mark(x, "tok");
     x = ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, x, LN_EPS), mf.tensor("gr.ln_in.w")), mf.tensor("gr.ln_in.b"));
-    mark(x, "ln_in");
     for (int i = 0; i < mDepth; i++) {
         const std::string q = format("gr.blk.%d", i);
         x = block(ctx,
@@ -284,7 +265,6 @@ void NoteNet::build(int B, int N, int Tf, bool debug)
                           mf.tensor(q + ".ff2.b")},
                   N,
                   B);
-        mark(x, format("blk%d", i).c_str());
     }
     G->hidden =
         ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, x, LN_EPS), mf.tensor("gr.ln_out.w")), mf.tensor("gr.ln_out.b"));
@@ -413,9 +393,9 @@ void NoteNet::release()
     mG.reset();
 }
 
-void NoteNet::run(const Inputs& in, bool debug)
+void NoteNet::run(const Inputs& in)
 {
-    build(in.B, in.N, in.Tf, debug);
+    build(in.B, in.N, in.Tf);
     Graph& g = *mG;
     const size_t NB = static_cast<size_t>(in.N) * in.B;
     auto set = [](ggml_tensor* t, const void* data, size_t bytes) {
@@ -457,27 +437,6 @@ void NoteNet::heads(std::vector<float>& out) const
 void NoteNet::hidden(std::vector<float>& out) const
 {
     readTensor(mG->hidden, out);
-}
-
-std::vector<std::string> NoteNet::debugNames() const
-{
-    std::vector<std::string> n;
-    for (auto& [name, t]: mG->dbg) {
-        n.push_back(name);
-    }
-    return n;
-}
-
-void NoteNet::debug(const std::string& name, std::vector<float>& out, std::vector<int64_t>& ne) const
-{
-    for (auto& [n, t]: mG->dbg) {
-        if (n == name) {
-            readTensor(t, out);
-            ne.assign(t->ne, t->ne + 4);
-            return;
-        }
-    }
-    throw Failure("no debug tensor " + name);
 }
 
 size_t NoteNet::computeBytes() const

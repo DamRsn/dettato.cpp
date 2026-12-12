@@ -687,22 +687,19 @@ namespace
             argsortRec(arr, arg, pi, right, max_iters - 1);
         }
     }
-} // namespace
 
-/** np.argsort(a) (kind "quicksort") as numpy 2.4 runs it on an AVX2 x86-64 CPU (x86-simd-sort), for NaN-free float64. */
-std::vector<int64_t> npArgsort(const std::vector<double>& a)
-{
-    const int64_t n = static_cast<int64_t>(a.size());
-    std::vector<uint64_t> arg(static_cast<size_t>(n));
-    std::iota(arg.begin(), arg.end(), uint64_t {0});
-    if (n > 1 && !std::is_sorted(a.begin(), a.end())) {
-        argsortRec(a.data(), arg.data(), 0, n - 1, 2 * static_cast<int64_t>(std::log2(static_cast<double>(n))));
+    /** np.argsort(a) (kind "quicksort") as numpy 2.4 runs it on an AVX2 x86-64 CPU (x86-simd-sort), for NaN-free float64. */
+    std::vector<int64_t> npArgsort(const std::vector<double>& a)
+    {
+        const int64_t n = static_cast<int64_t>(a.size());
+        std::vector<uint64_t> arg(static_cast<size_t>(n));
+        std::iota(arg.begin(), arg.end(), uint64_t {0});
+        if (n > 1 && !std::is_sorted(a.begin(), a.end())) {
+            argsortRec(a.data(), arg.data(), 0, n - 1, 2 * static_cast<int64_t>(std::log2(static_cast<double>(n))));
+        }
+        return std::vector<int64_t>(arg.begin(), arg.end());
     }
-    return std::vector<int64_t>(arg.begin(), arg.end());
-}
 
-namespace
-{
     // ------------------------------------------------------------------------------------------- scipy.special.erf
     // Cephes ndtr.h (xsf f7b85f5, scipy 1.18.0).
     double polevl(double x, const double* coef, int N)
@@ -814,16 +811,8 @@ namespace
         const double z = x * x;
         return x * polevl(z, NDTR_T, 4) / p1evl(z, NDTR_U, 5);
     }
-} // namespace
 
-double scipyErf(double x)
-{
-    return cephesErf(x);
-}
-
-// ----------------------------------------------------------------------------------------------- scipy hierarchy
-namespace
-{
+    // ----------------------------------------------------------------------------------------------- scipy hierarchy
     inline int64_t condensedIndex(int64_t n, int64_t i, int64_t j)
     {
         if (i < j) {
@@ -998,29 +987,27 @@ namespace
         }
         return T;
     }
-} // namespace
 
-std::vector<int> fclusterAverage(const std::vector<double>& y, int m, double t)
-{
-    if (m <= 0) {
-        return {};
+    /** scipy fcluster(linkage(y, "average"), t, "distance") - 1. y: condensed distances of m points (m (m - 1) / 2). */
+    std::vector<int> fclusterAverage(const std::vector<double>& y, int m, double t)
+    {
+        if (m <= 0) {
+            return {};
+        }
+        if (m == 1) {
+            return {0};
+        }
+        if (static_cast<int64_t>(y.size()) != static_cast<int64_t>(m) * (m - 1) / 2) {
+            throw std::invalid_argument("fclusterAverage: condensed matrix size mismatch");
+        }
+        std::vector<int> T = clusterDist(linkageAverage(y, m), t, m);
+        for (int& v: T) {
+            v -= 1;
+        }
+        return T;
     }
-    if (m == 1) {
-        return {0};
-    }
-    if (static_cast<int64_t>(y.size()) != static_cast<int64_t>(m) * (m - 1) / 2) {
-        throw std::invalid_argument("fclusterAverage: condensed matrix size mismatch");
-    }
-    std::vector<int> T = clusterDist(linkageAverage(y, m), t, m);
-    for (int& v: T) {
-        v -= 1;
-    }
-    return T;
-}
 
-// ----------------------------------------------------------------------------------------------- scipy LSAP
-namespace
-{
+    // ----------------------------------------------------------------------------------------------- scipy LSAP
     int64_t augmentingPath(int64_t nc,
                            const double* cost,
                            std::vector<double>& u,
@@ -1075,84 +1062,82 @@ namespace
         *p_minVal = minVal;
         return sink;
     }
-} // namespace
 
-void linearSumAssignment(
-    const std::vector<double>& cost_in, int nr_in, int nc_in, std::vector<int>& rows, std::vector<int>& cols)
-{
-    rows.clear();
-    cols.clear();
-    int64_t nr = nr_in, nc = nc_in;
-    if (nr == 0 || nc == 0) {
-        return;
-    }
-    const bool transpose = nc < nr;
-    std::vector<double> cost(cost_in.begin(), cost_in.begin() + nr * nc);
-    if (transpose) {
-        std::vector<double> t(static_cast<size_t>(nr * nc));
-        for (int64_t i = 0; i < nr; i++) {
+    /** scipy linear_sum_assignment(cost) (minimise), cost (nr, nc) row-major -> (row_ind, col_ind). */
+    void linearSumAssignment(
+        const std::vector<double>& cost_in, int nr_in, int nc_in, std::vector<int>& rows, std::vector<int>& cols)
+    {
+        rows.clear();
+        cols.clear();
+        int64_t nr = nr_in, nc = nc_in;
+        if (nr == 0 || nc == 0) {
+            return;
+        }
+        const bool transpose = nc < nr;
+        std::vector<double> cost(cost_in.begin(), cost_in.begin() + nr * nc);
+        if (transpose) {
+            std::vector<double> t(static_cast<size_t>(nr * nc));
+            for (int64_t i = 0; i < nr; i++) {
+                for (int64_t j = 0; j < nc; j++) {
+                    t[j * nr + i] = cost[i * nc + j];
+                }
+            }
+            cost.swap(t);
+            std::swap(nr, nc);
+        }
+        for (double c: cost) {
+            if (c != c || c == -INF) {
+                throw std::invalid_argument("linearSumAssignment: invalid cost");
+            }
+        }
+        std::vector<double> u(nr, 0), v(nc, 0), spc(nc);
+        std::vector<int64_t> path(nc, -1), col4row(nr, -1), row4col(nc, -1), remaining(nc);
+        std::vector<char> SR(nr), SC(nc);
+        for (int64_t curRow = 0; curRow < nr; curRow++) {
+            double minVal;
+            const int64_t sink =
+                augmentingPath(nc, cost.data(), u, v, path, row4col, spc, curRow, SR, SC, remaining, &minVal);
+            if (sink < 0) {
+                throw std::invalid_argument("linearSumAssignment: infeasible cost matrix");
+            }
+            u[curRow] += minVal;
+            for (int64_t i = 0; i < nr; i++) {
+                if (SR[i] && i != curRow) {
+                    u[i] += minVal - spc[col4row[i]];
+                }
+            }
             for (int64_t j = 0; j < nc; j++) {
-                t[j * nr + i] = cost[i * nc + j];
+                if (SC[j]) {
+                    v[j] -= minVal - spc[j];
+                }
+            }
+            int64_t j = sink;
+            while (true) {
+                const int64_t i = path[j];
+                row4col[j] = i;
+                std::swap(col4row[i], j);
+                if (i == curRow) {
+                    break;
+                }
             }
         }
-        cost.swap(t);
-        std::swap(nr, nc);
-    }
-    for (double c: cost) {
-        if (c != c || c == -INF) {
-            throw std::invalid_argument("linearSumAssignment: invalid cost");
-        }
-    }
-    std::vector<double> u(nr, 0), v(nc, 0), spc(nc);
-    std::vector<int64_t> path(nc, -1), col4row(nr, -1), row4col(nc, -1), remaining(nc);
-    std::vector<char> SR(nr), SC(nc);
-    for (int64_t curRow = 0; curRow < nr; curRow++) {
-        double minVal;
-        const int64_t sink =
-            augmentingPath(nc, cost.data(), u, v, path, row4col, spc, curRow, SR, SC, remaining, &minVal);
-        if (sink < 0) {
-            throw std::invalid_argument("linearSumAssignment: infeasible cost matrix");
-        }
-        u[curRow] += minVal;
-        for (int64_t i = 0; i < nr; i++) {
-            if (SR[i] && i != curRow) {
-                u[i] += minVal - spc[col4row[i]];
+        if (transpose) {
+            std::vector<int64_t> order(nr);
+            std::iota(order.begin(), order.end(), 0);
+            std::sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return col4row[a] < col4row[b]; });
+            for (int64_t q: order) {
+                rows.push_back(static_cast<int>(col4row[q]));
+                cols.push_back(static_cast<int>(q));
             }
-        }
-        for (int64_t j = 0; j < nc; j++) {
-            if (SC[j]) {
-                v[j] -= minVal - spc[j];
-            }
-        }
-        int64_t j = sink;
-        while (true) {
-            const int64_t i = path[j];
-            row4col[j] = i;
-            std::swap(col4row[i], j);
-            if (i == curRow) {
-                break;
+        } else {
+            for (int64_t i = 0; i < nr; i++) {
+                rows.push_back(static_cast<int>(i));
+                cols.push_back(static_cast<int>(col4row[i]));
             }
         }
     }
-    if (transpose) {
-        std::vector<int64_t> order(nr);
-        std::iota(order.begin(), order.end(), 0);
-        std::sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return col4row[a] < col4row[b]; });
-        for (int64_t q: order) {
-            rows.push_back(static_cast<int>(col4row[q]));
-            cols.push_back(static_cast<int>(q));
-        }
-    } else {
-        for (int64_t i = 0; i < nr; i++) {
-            rows.push_back(static_cast<int>(i));
-            cols.push_back(static_cast<int>(col4row[i]));
-        }
-    }
-}
 
-// ----------------------------------------------------------------------------------------------- decode.py
-namespace
-{
+    // ----------------------------------------------------------------------------------------------- decode.py
     /** np.unique(x, return_inverse=True). */
     void unique(const std::vector<int64_t>& x, std::vector<int64_t>& u, std::vector<int64_t>& inv)
     {
@@ -1178,46 +1163,46 @@ namespace
         return c;
     }
 
-} // namespace
-
-std::vector<double> groupWindowDistances(const GroupWindow& w, int E, int K, double lam)
-{
-    const int m = static_cast<int>(w.sel.size());
-    // Dm = 1 - e @ e.T (float32 SSYRK)
-    std::vector<float> Dm = gramRows(w.emb.data(), m, E);
-    for (float& v: Dm) {
-        v = 1.0f - v;
-    }
-    if (lam > 0) {
-        std::vector<float> pn(w.probs.begin(), w.probs.end());
-        for (int i = 0; i < m; i++) {
-            float* row = &pn[static_cast<size_t>(i) * K];
-            const float nn = std::max(npNorm(row, K), 1e-9f);
-            for (int k = 0; k < K; k++) {
-                row[k] = row[k] / nn;
+    /**
+ * The condensed distances decode._cluster hands to scipy for one window (float32 arithmetic as numpy does it, returned
+ * as float64): 1 - e e^T + lam (1 - p p^T) with p row-normalised, clipped at 0.
+ */
+    std::vector<double> groupWindowDistances(const GroupWindow& w, int E, int K, double lam)
+    {
+        const int m = static_cast<int>(w.sel.size());
+        // Dm = 1 - e @ e.T (float32 SSYRK)
+        std::vector<float> Dm = gramRows(w.emb.data(), m, E);
+        for (float& v: Dm) {
+            v = 1.0f - v;
+        }
+        if (lam > 0) {
+            std::vector<float> pn(w.probs.begin(), w.probs.end());
+            for (int i = 0; i < m; i++) {
+                float* row = &pn[static_cast<size_t>(i) * K];
+                const float nn = std::max(npNorm(row, K), 1e-9f);
+                for (int k = 0; k < K; k++) {
+                    row[k] = row[k] / nn;
+                }
+            }
+            const std::vector<float> Gp = gramRows(pn.data(), m, K);
+            const float lamf = static_cast<float>(lam);
+            for (size_t q = 0; q < Dm.size(); q++) {
+                Dm[q] = Dm[q] + lamf * (1.0f - Gp[q]);
             }
         }
-        const std::vector<float> Gp = gramRows(pn.data(), m, K);
-        const float lamf = static_cast<float>(lam);
-        for (size_t q = 0; q < Dm.size(); q++) {
-            Dm[q] = Dm[q] + lamf * (1.0f - Gp[q]);
+        // np.clip((Dm + Dm.T) / 2, 0, None) on a symmetric matrix, diagonal 0, squareform -> float64
+        std::vector<double> y;
+        y.reserve(static_cast<size_t>(m) * (m - 1) / 2);
+        for (int i = 0; i < m; i++) {
+            for (int j = i + 1; j < m; j++) {
+                const float a = Dm[static_cast<size_t>(i) * m + j];
+                const float s = (a + a) / 2.0f;
+                y.push_back(static_cast<double>(s >= 0.0f ? s : 0.0f));
+            }
         }
+        return y;
     }
-    // np.clip((Dm + Dm.T) / 2, 0, None) on a symmetric matrix, diagonal 0, squareform -> float64
-    std::vector<double> y;
-    y.reserve(static_cast<size_t>(m) * (m - 1) / 2);
-    for (int i = 0; i < m; i++) {
-        for (int j = i + 1; j < m; j++) {
-            const float a = Dm[static_cast<size_t>(i) * m + j];
-            const float s = (a + a) / 2.0f;
-            y.push_back(static_cast<double>(s >= 0.0f ? s : 0.0f));
-        }
-    }
-    return y;
-}
 
-namespace
-{
     /** _cluster: the float32 distance matrix exactly as numpy builds it, then scipy's average linkage cut at tau. */
     std::vector<int> clusterWindow(const GroupWindow& w, int E, int K, double tau, double lam)
     {
@@ -1424,17 +1409,10 @@ namespace
         return lab;
     }
 
-    std::vector<int64_t> groupTracklet(const GroupPredictions& P,
-                                       const std::vector<double>& on,
-                                       double tau1,
-                                       double tau2,
-                                       double lam,
-                                       std::vector<int64_t>* chain)
+    std::vector<int64_t>
+        groupTracklet(const GroupPredictions& P, const std::vector<double>& on, double tau1, double tau2, double lam)
     {
         std::vector<int64_t> tr = groupChain(P, on, tau1, lam);
-        if (chain != nullptr) {
-            *chain = tr;
-        }
         std::vector<int64_t> idx;
         for (int64_t i = 0; i < static_cast<int64_t>(tr.size()); i++) {
             if (tr[i] >= 0) {
@@ -1684,14 +1662,13 @@ namespace
     }
 } // namespace
 
-std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions& P,
-                                                          const std::vector<double>& on,
-                                                          const std::vector<double>& off,
-                                                          const std::vector<double>& pitch,
-                                                          const std::vector<TrackHeadLayer>& th,
-                                                          const GroupDecodeParams& prm,
-                                                          const std::vector<double>& credit,
-                                                          GroupDecodeTrace* trace)
+NoteGroups groupDecode(const GroupPredictions& P,
+                       const std::vector<double>& on,
+                       const std::vector<double>& off,
+                       const std::vector<double>& pitch,
+                       const std::vector<TrackHeadLayer>& th,
+                       const GroupDecodeParams& prm,
+                       const std::vector<double>& credit)
 {
     const int n = static_cast<int>(on.size());
     if (n == 0) {
@@ -1704,20 +1681,14 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
     if (static_cast<int64_t>(credit.size()) != static_cast<int64_t>(K) * K) {
         throw std::invalid_argument("groupDecode: CREDIT is not K x K");
     }
-    std::vector<int64_t> chain;
-    const std::vector<int64_t> track = groupTracklet(P, on, prm.tau, prm.tau2, prm.lam, &chain);
-    if (trace != nullptr) {
-        trace->tracklets = chain;
-        trace->agglo = track;
-    }
+
+    // the tracklets chained across the windows and agglomerated; idx: the notes that have a track
+    const std::vector<int64_t> track = groupTracklet(P, on, prm.tau, prm.tau2, prm.lam);
     std::vector<int64_t> idx;
     for (int i = 0; i < n; i++) {
         if (track[i] >= 0) {
             idx.push_back(i);
         }
-    }
-    if (trace != nullptr) {
-        trace->idx = idx;
     }
     if (idx.empty()) {
         return {};
@@ -1790,9 +1761,7 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
         }
         size = bincount(inv, T);
     }
-    if (trace != nullptr) {
-        trace->refined = inv;
-    }
+
     // fold small tracks into the best-matching big one
     std::vector<double> mass(static_cast<size_t>(T) * K, 0.0);
     for (int64_t r = 0; r < ni; r++) {
@@ -1832,15 +1801,11 @@ std::vector<std::pair<int, std::vector<int>>> groupDecode(const GroupPredictions
             }
         }
     }
-    if (trace != nullptr) {
-        trace->folded = inv;
-    }
+
     if (prm.absorb > 0 && prm.absorb_frac > 0) {
         inv = absorbSmall(inv, emb, E, prm.absorb_frac, prm.absorb);
     }
-    if (trace != nullptr) {
-        trace->absorbed = inv;
-    }
+
     // naming: expected credit over the instruments, tracks of the same name merged (in first-insertion order)
     std::vector<int64_t> ts, dummy;
     unique(inv, ts, dummy);
