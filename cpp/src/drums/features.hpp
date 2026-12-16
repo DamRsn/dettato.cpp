@@ -41,10 +41,9 @@ public:
      * @param x the level-normalised signal (normalise()): n samples at 44.1 kHz.
      * @param x16 the same signal at 16 kHz: n16 samples.
      * @param T out: the number of frames.
-     * @param threads 0: one per core.
      * @return (T, bands()) row-major, float16 values.
      */
-    std::vector<float> compute(const float* x, size_t n, const float* x16, size_t n16, int& T, int threads = 0) const;
+    std::vector<float> compute(const float* x, size_t n, const float* x16, size_t n16, int& T, int threads) const;
 
     int bands() const { return mLo.bands + mHi.bands + mCq.bands; }
 

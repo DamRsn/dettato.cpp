@@ -119,6 +119,7 @@ public:
 private:
     Hcqt mHcqt;
     std::unique_ptr<LaneNet> mNet;
+    int mThreads;
     double mHop = 0.02;
     DecodeParams mParams;
     float mV2Th = -1.0f;

@@ -64,11 +64,12 @@ private:
     std::vector<float> embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b) const;
     std::vector<float> embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path) const;
 
-    /** trunk + heads: h (N, W), z (N, K), v (N, K). */
+    /** trunk + heads: h (N, W), z (N, K), v (N, K). threads: for the recurrences, on the host. */
     void trunk(Exec& ex,
                const Net& w,
                const std::vector<float>& c,
                int N,
+               int threads,
                std::vector<float>& h,
                std::vector<float>& z,
                std::vector<float>& v) const;
@@ -81,6 +82,7 @@ private:
                  const Expert& w,
                  const float* feats,
                  int T,
+                 int threads,
                  std::vector<float>& base,
                  std::vector<float>& drum,
                  std::vector<float>& timp,

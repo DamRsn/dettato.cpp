@@ -5,12 +5,12 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
-#include <thread>
 
 #include <ggml.h>
 
 #include "common.hpp"
 #include "model_file.hpp"
+#include "parallel.hpp"
 
 // The step loops vectorise; on x86-64 Linux they are also built for AVX2 + FMA and picked at run time.
 #if defined(__GNUC__) && defined(__x86_64__) && defined(__linux__) && !defined(__clang__)
@@ -261,23 +261,10 @@ namespace
 
 void DrumBandGru::run(const float* gi, int N, int F, float* out, int threads) const
 {
-    threads = std::max(1, std::min(threads, N / 64 + 1));
-    std::vector<std::thread> pool;
-    const int chunk = (N + threads - 1) / threads;
-
-    for (int i = 0; i < threads; i++) {
-        const int a = i * chunk, b = std::min(N, a + chunk);
-
-        if (a < b) {
-            pool.emplace_back([this, gi, F, a, b, out] {
-                bandFrames(mM, F, mW, mWt, mBn, mProjT.data(), mProjB.data(), gi, a, b, out);
-            });
-        }
-    }
-
-    for (auto& t: pool) {
-        t.join();
-    }
+    threads = std::min(threads, N / 64 + 1); // a thread is not worth starting for less
+    parallelRanges(N, threads, [&](int a, int b) {
+        bandFrames(mM, F, mW, mWt, mBn, mProjT.data(), mProjB.data(), gi, a, b, out);
+    });
 }
 
 void DrumGru::run(int dir, const float* gi, int gi_stride, int N, float* out, int out_stride) const
@@ -285,12 +272,10 @@ void DrumGru::run(int dir, const float* gi, int gi_stride, int N, float* out, in
     gruSteps(mH, mWt[dir].data(), mB[dir].data(), dir, gi, gi_stride, N, out, out_stride);
 }
 
-void DrumGru::runBoth(const float* gi, int N, float* out) const
+void DrumGru::runBoth(const float* gi, int N, float* out, int threads) const
 {
     const int G = 3 * mH;
-    std::thread rev([&] { run(1, gi + G, 2 * G, N, out + mH, 2 * mH); });
-    run(0, gi, 2 * G, N, out, 2 * mH);
-    rev.join();
+    parallelFor(2, threads, [&](int dir) { run(dir, gi + dir * G, 2 * G, N, out + dir * mH, 2 * mH); });
 }
 
 } // namespace dtt

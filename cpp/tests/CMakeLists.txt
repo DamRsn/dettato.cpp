@@ -12,12 +12,13 @@ add_executable(dettato_tests
     test_decode.cpp
     test_dsp.cpp
     test_io.cpp
+    test_parallel.cpp
     # what test_io.cpp tests: the command line tool's WAV reader and MIDI writer
     ../tools/io/midi.cpp
     ../tools/io/wav.cpp
 )
 target_link_libraries(dettato_tests PRIVATE dettato_ggml Catch2::Catch2WithMain)
-# ../src: test_decode.cpp and test_dsp.cpp test stages the public API does not expose. ../tools: the tool's io/.
+# ../src: what test_decode.cpp, test_dsp.cpp and test_parallel.cpp test is not in the public API. ../tools: the tool's io/.
 target_include_directories(dettato_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../tools
 )

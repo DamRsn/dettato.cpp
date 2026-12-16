@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string>
 
+#include "common.hpp"
 #include "dsp/resample.hpp"
 #include "npy.hpp"
 
@@ -16,7 +17,7 @@ int main(int argc, char** argv)
 
     const auto x = npy::load(argv[1]).f32();
     const auto t0 = std::chrono::steady_clock::now();
-    const auto y = dtt::resample(x.data(), x.size(), std::stod(argv[2]), std::stod(argv[3]));
+    const auto y = dtt::resample(x.data(), x.size(), std::stod(argv[2]), std::stod(argv[3]), dtt::defaultThreadCount());
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::fprintf(stderr, "%zu -> %zu samples in %.0f ms\n", x.size(), y.size(), ms);
     std::ofstream f(argv[4], std::ios::binary);

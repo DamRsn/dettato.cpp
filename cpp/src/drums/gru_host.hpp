@@ -33,8 +33,8 @@ public:
      */
     void run(int dir, const float* gi, int gi_stride, int N, float* out, int out_stride) const;
 
-    /** Both directions in two threads: gi (N, 6H) [forward 3H | reverse 3H], out (N, 2H) [forward H | reverse H]. */
-    void runBoth(const float* gi, int N, float* out) const;
+    /** Both directions, side by side: gi (N, 6H) [forward 3H | reverse 3H], out (N, 2H) [forward H | reverse H]. */
+    void runBoth(const float* gi, int N, float* out, int threads) const;
 
 private:
     int mH = 0;

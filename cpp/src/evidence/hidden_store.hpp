@@ -82,7 +82,7 @@ struct DecodeThresholds {
 class HiddenStore final : public TapSink
 {
 public:
-    explicit HiddenStore(const DecodeThresholds& th);
+    HiddenStore(const DecodeThresholds& th, int threads);
     ~HiddenStore() override;
 
     void window(int tap, int g0, int a, int b, const float* w, const float* data, int C, int L, int Fw) override;
@@ -116,7 +116,7 @@ private:
     uint8_t flag(int t, int l) const;
 
     DecodeThresholds mTh;
-    int mThreads = 1; // for the accumulation: half the hardware threads, at most 8
+    int mThreads; // for the accumulation
     int mC = 0, mL = 0, mT = -1;
 
     // ring of not-yet-final frames [mBase, mTouched)

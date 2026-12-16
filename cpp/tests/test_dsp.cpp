@@ -42,22 +42,22 @@ double rms(const std::vector<float>& x, size_t from, size_t to)
 TEST_CASE("resample keeps the length round(n * out / in)", "[pure][resample]")
 {
     const std::vector<float> x(44101, 0.0f);
-    CHECK(dtt::resample(x.data(), x.size(), 44100.0, 16000.0).size() == 16000);
-    CHECK(dtt::resample(x.data(), 1000, 48000.0, 16000.0).size() == 333);
-    CHECK(dtt::resample(x.data(), 1000, 22050.0, 44100.0).size() == 2000);
+    CHECK(dtt::resample(x.data(), x.size(), 44100.0, 16000.0, 2).size() == 16000);
+    CHECK(dtt::resample(x.data(), 1000, 48000.0, 16000.0, 2).size() == 333);
+    CHECK(dtt::resample(x.data(), 1000, 22050.0, 44100.0, 2).size() == 2000);
 }
 
 TEST_CASE("resample at the same rate is the identity", "[pure][resample]")
 {
     const auto x = sine(440.0, 16000.0, 4000);
-    const auto y = dtt::resample(x.data(), x.size(), 16000.0, 16000.0);
+    const auto y = dtt::resample(x.data(), x.size(), 16000.0, 16000.0, 2);
     CHECK(y == x);
 }
 
 TEST_CASE("resample passes a tone below the cutoff unchanged", "[pure][resample]")
 {
     const auto x = sine(440.0, 44100.0, 44100);
-    const auto y = dtt::resample(x.data(), x.size(), 44100.0, 16000.0);
+    const auto y = dtt::resample(x.data(), x.size(), 44100.0, 16000.0, 2);
     const auto want = sine(440.0, 16000.0, y.size());
     double err = 0;
 
@@ -67,7 +67,7 @@ TEST_CASE("resample passes a tone below the cutoff unchanged", "[pure][resample]
 
     CHECK(err < 2e-3);
 
-    const auto up = dtt::resample(want.data(), want.size(), 16000.0, 44100.0);
+    const auto up = dtt::resample(want.data(), want.size(), 16000.0, 44100.0, 2);
     const auto want_up = sine(440.0, 44100.0, up.size());
     double err_up = 0;
 
@@ -81,7 +81,7 @@ TEST_CASE("resample passes a tone below the cutoff unchanged", "[pure][resample]
 TEST_CASE("resample removes a tone above the new Nyquist", "[pure][resample]")
 {
     const auto x = sine(10000.0, 44100.0, 44100); // above 8 kHz: must not alias into the 16 kHz signal
-    const auto y = dtt::resample(x.data(), x.size(), 44100.0, 16000.0);
+    const auto y = dtt::resample(x.data(), x.size(), 44100.0, 16000.0, 2);
     CHECK(rms(y, 400, y.size() - 400) < 0.5 / std::sqrt(2.0) * 1e-3); // at least 60 dB down
 }
 

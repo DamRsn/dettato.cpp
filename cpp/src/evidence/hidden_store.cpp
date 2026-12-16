@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
-#include <thread>
 
 #include "common.hpp"
+#include "parallel.hpp"
 
 namespace dtt::ev
 {
@@ -15,43 +15,12 @@ namespace
 
     // flags per frame and lane; voice 2 = voice 1 << 1
     enum : uint8_t { PON = 1, POFF = 4, HOT = 16, LOW = 64 };
-
-    /** f(begin, end) over [0, n) split across up to nth threads
-     *  (each item independent: results do not depend on nth). */
-    template <class F>
-    void parallelFor(int n, int nth, const F& f)
-    {
-        nth = std::max(1, std::min(nth, n));
-
-        if (nth == 1) {
-            f(0, n);
-            return;
-        }
-
-        std::vector<std::thread> th;
-        const int per = (n + nth - 1) / nth;
-
-        for (int i = 1; i < nth; i++) {
-            const int a = i * per, b = std::min(n, a + per);
-
-            if (a < b) {
-                th.emplace_back([&f, a, b] { f(a, b); });
-            }
-        }
-
-        f(0, std::min(n, per));
-
-        for (auto& t: th) {
-            t.join();
-        }
-    }
 } // namespace
 
-HiddenStore::HiddenStore(const DecodeThresholds& th)
+HiddenStore::HiddenStore(const DecodeThresholds& th, int threads)
     : mTh(th)
+    , mThreads(threads)
 {
-    const int hw = static_cast<int>(std::thread::hardware_concurrency());
-    mThreads = std::clamp(hw / 2, 1, 8);
 }
 
 HiddenStore::~HiddenStore() = default;
@@ -95,16 +64,15 @@ void HiddenStore::window(int tap, int g0, int a, int b, const float* w, const fl
     ensureRing(b);
     mTouched = std::max(mTouched, b);
     const size_t fs = static_cast<size_t>(L) * C;
-    parallelFor(b - a, mThreads, [&](int i0, int i1) {
-        for (int t = a + i0; t < a + i1; t++) {
-            // Transcriber.run: buf[a:b] += (v * wt) per window, in window order (here in float32)
-            const float wt = w[t - a];
-            const float* src = data + fs * static_cast<size_t>(t - g0);
-            float* dst = slot(t);
+    parallelFor(b - a, mThreads, [&](int k) {
+        // Transcriber.run: buf[a:b] += (v * wt) per window, in window order (here in float32)
+        const int t = a + k;
+        const float wt = w[k];
+        const float* src = data + fs * static_cast<size_t>(t - g0);
+        float* dst = slot(t);
 
-            for (size_t i = 0; i < fs; i++) {
-                dst[i] += src[i] * wt;
-            }
+        for (size_t i = 0; i < fs; i++) {
+            dst[i] += src[i] * wt;
         }
     });
 }

@@ -4,12 +4,12 @@
 #include <cmath>
 #include <future>
 #include <numbers>
-#include <thread>
 #include <tuple>
 
 #include "backend.hpp"
 #include "common.hpp"
 #include "model_file.hpp"
+#include "parallel.hpp"
 
 namespace dtt
 {
@@ -17,6 +17,7 @@ namespace dtt
 Transcriber::Transcriber(
     const ModelFile& mf, const Backend& be, int batch, LaneNet::Taps taps, LaneNet::Attention attention)
     : mHcqt(mf, "tr")
+    , mThreads(be.threads())
     , mTaps(taps)
 {
     mHop = 0.01 * 2; // model.hop_out = 0.01 * t_stride, bit for bit
@@ -147,29 +148,21 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
         const size_t bi = first(batch);
         const int nb = count(batch);
         xin.resize(win_in * B);
-        std::vector<std::thread> pool;
+        parallelFor(B, mThreads, [&](int k) {
+            std::vector<float> xw(W, 0.0f); // a short last batch keeps silent windows
 
-        for (int k = 0; k < B; k++) {
-            pool.emplace_back([&, k] {
-                std::vector<float> xw(W, 0.0f); // a short last batch keeps silent windows
+            if (k < nb) {
+                // x_all = [pad zeros, audio, pad + W zeros]; the window is x_all[s0 : s0 + W]
+                const long s0 = starts[bi + k];
 
-                if (k < nb) {
-                    // x_all = [pad zeros, audio, pad + W zeros]; the window is x_all[s0 : s0 + W]
-                    const long s0 = starts[bi + k];
-
-                    for (size_t i = 0; i < W; i++) {
-                        const long j = s0 + static_cast<long>(i) - lo.pad;
-                        xw[i] = (j >= 0 && j < static_cast<long>(n)) ? audio[j] : 0.0f;
-                    }
+                for (size_t i = 0; i < W; i++) {
+                    const long j = s0 + static_cast<long>(i) - lo.pad;
+                    xw[i] = (j >= 0 && j < static_cast<long>(n)) ? audio[j] : 0.0f;
                 }
+            }
 
-                mHcqt.compute(xw.data(), W, xin.data() + win_in * k);
-            });
-        }
-
-        for (auto& t: pool) {
-            t.join();
-        }
+            mHcqt.compute(xw.data(), W, xin.data() + win_in * k);
+        });
     };
 
     auto consume = [&](size_t batch) {

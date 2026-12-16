@@ -3,12 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
-#include <thread>
 
 #include <ggml.h>
 
 #include "common.hpp"
 #include "model_file.hpp"
+#include "parallel.hpp"
 #include "pocketfft_hdronly.h"
 
 namespace dtt
@@ -90,32 +90,6 @@ namespace
 
         return s;
     }
-
-    template <class F>
-    void parallelFor(int n, int threads, F&& f)
-    {
-        threads = std::max(1, std::min(threads, n));
-
-        if (threads == 1) {
-            f(0, n);
-            return;
-        }
-
-        std::vector<std::thread> pool;
-        const int chunk = (n + threads - 1) / threads;
-
-        for (int i = 0; i < threads; i++) {
-            const int a = i * chunk, b = std::min(n, a + chunk);
-
-            if (a < b) {
-                pool.emplace_back([&f, a, b] { f(a, b); });
-            }
-        }
-
-        for (auto& t: pool) {
-            t.join();
-        }
-    }
 } // namespace
 
 DrumFeatures::DrumFeatures(const ModelFile& mf, const std::string& p)
@@ -149,7 +123,7 @@ void DrumFeatures::logspec(
 {
     const int N = s.n_fft, half = N / 2, nb = N / 2 + 1;
     const float floor = mFloor;
-    parallelFor(frames, threads, [&](int f0, int f1) {
+    parallelRanges(frames, threads, [&](int f0, int f1) {
         constexpr int BLOCK = 32;
         std::vector<float> buf(static_cast<size_t>(BLOCK) * N), pw(nb);
         std::vector<std::complex<float>> spec(static_cast<size_t>(BLOCK) * nb);
@@ -216,10 +190,6 @@ std::vector<float> DrumFeatures::normalise(const float* x44, size_t n)
 std::vector<float>
     DrumFeatures::compute(const float* x, size_t n, const float* x16, size_t n16, int& T, int threads) const
 {
-    if (threads <= 0) {
-        threads = defaultThreadCount();
-    }
-
     const int f_lo = static_cast<int>(1 + n16 / mLo.hop), f_hi = static_cast<int>(1 + n / mHi.hop);
     const int f_cq = static_cast<int>(1 + n16 / mCq.hop);
     T = std::min({static_cast<int>(n16 / 160), f_lo, f_hi, f_cq});

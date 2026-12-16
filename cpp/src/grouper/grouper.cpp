@@ -2,15 +2,11 @@
 #include "cpu_features.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstring>
-#include <exception>
 #include <map>
-#include <mutex>
 #include <numeric>
 #include <sstream>
-#include <thread>
 #include <unordered_map>
 
 #include <ggml.h>
@@ -27,6 +23,7 @@
 #include "grouper/retune.hpp"
 #include "log.hpp"
 #include "model_file.hpp"
+#include "parallel.hpp"
 #include "transcriber/transcriber.hpp"
 
 namespace dtt
@@ -42,52 +39,6 @@ namespace
     constexpr double PAD0 = 0.5, PAD1 = 1.0; // a window's audio starts PAD0 before it and ends PAD1 after it
     constexpr int NC = GroupFront::NOTE_COLS;
     constexpr int N_TAPS = 3;
-
-    /** Runs f(i) for i in [0, n) on up to `threads` threads; rethrows the first exception. */
-    template <class F>
-    void parallelFor(int n, int threads, F&& f)
-    {
-        threads = std::max(1, std::min(threads, n));
-
-        if (threads == 1) {
-            for (int i = 0; i < n; i++) {
-                f(i);
-            }
-
-            return;
-        }
-
-        std::atomic<int> next {0};
-        std::exception_ptr err;
-        std::mutex mu;
-        std::vector<std::thread> pool;
-
-        for (int t = 0; t < threads; t++) {
-            pool.emplace_back([&] {
-                try {
-                    for (int i; (i = next++) < n;) {
-                        f(i);
-                    }
-                } catch (...) {
-                    std::lock_guard<std::mutex> lk(mu);
-
-                    if (!err) {
-                        err = std::current_exception();
-                    }
-
-                    next = n;
-                }
-            });
-        }
-
-        for (auto& th: pool) {
-            th.join();
-        }
-
-        if (err) {
-            std::rethrow_exception(err);
-        }
-    }
 
     /** The frames a note's taps are averaged over (core.py gather), on the transcriber's time axis. */
     struct Span {
@@ -688,8 +639,9 @@ namespace
             int delta = 3;
         };
 
-        explicit StoreSink(Params p)
+        StoreSink(Params p, int threads)
             : mP(p)
+            , mThreads(threads)
         {
         }
 
@@ -864,11 +816,11 @@ namespace
         }
 
         Params mP;
+        int mThreads; // for the accumulation
         int mC = 0, mL = 0, mFw = 0, mT = 0, mDecided = 0, mScanned = 0;
         bool mSawH = false, mSawS = false;
         std::vector<float> mWs, mWsh, mOn, mFr;
         std::vector<int> mLast;
-        int mThreads = std::max(1, std::min(4, static_cast<int>(std::thread::hardware_concurrency()) / 4));
         std::map<int, std::vector<uint16_t>> mLive, mPend;
         std::unordered_map<int64_t, std::vector<uint16_t>> mH, mS;
     };
@@ -876,7 +828,7 @@ namespace
 
 std::unique_ptr<TapSink> Grouper::makeStoreSink() const
 {
-    return std::make_unique<StoreSink>(StoreSink::Params {});
+    return std::make_unique<StoreSink>(StoreSink::Params {}, mBe.threads());
 }
 
 GroupFeatures Grouper::featuresFromStore(const float* y,
@@ -1092,7 +1044,7 @@ GroupPredictions
     const int Tf = static_cast<int>(L / GroupFront::HOP);
     const int C = mFront->channels(), F = mFront->bins(), NE = mFront->extBins();
     const size_t xs = static_cast<size_t>(C) * Tf * F;
-    const int threads = std::max(1, mBe.threads());
+    const int threads = mBe.threads();
 
     std::vector<double> acc(static_cast<size_t>(N) * K, 0.0), wsum(N, 0.0), best(N, -1.0),
         eacc(static_cast<size_t>(N) * E, 0.0);

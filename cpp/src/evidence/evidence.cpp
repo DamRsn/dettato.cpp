@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 
+#include "backend.hpp"
 #include "common.hpp"
 #include "evidence/features.hpp"
 #include "evidence/hidden_store.hpp"
@@ -16,6 +17,7 @@ namespace dtt
 
 EvidenceRepairer::EvidenceRepairer(const ModelFile& mf, const Backend& be)
     : mNet(std::make_unique<ev::RepairerNet>(mf, be))
+    , mThreads(be.threads())
 {
     mOnTh = mf.f32("tr.th.on_th");
     mV2Th = mf.has("tr.th.v2_th") ? mf.f32("tr.th.v2_th") : -1.0f;
@@ -31,7 +33,7 @@ EvidenceRepairer::~EvidenceRepairer() = default;
 
 std::unique_ptr<TapSink> EvidenceRepairer::makeSink() const
 {
-    return std::make_unique<ev::HiddenStore>(ev::DecodeThresholds {mOnTh, mV2Th, mFrTh, mOffTh});
+    return std::make_unique<ev::HiddenStore>(ev::DecodeThresholds {mOnTh, mV2Th, mFrTh, mOffTh}, mThreads);
 }
 
 std::vector<RepairedNote> EvidenceRepairer::repair(const Maps& maps,

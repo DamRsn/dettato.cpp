@@ -2,11 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <exception>
-#include <functional>
 #include <mutex>
 #include <string>
-#include <thread>
 
 #include <ggml-cpp.h>
 
@@ -15,6 +12,7 @@
 #include "ggml_compat.hpp"
 #include "drums/gru_host.hpp"
 #include "model_file.hpp"
+#include "parallel.hpp"
 
 namespace dtt
 {
@@ -117,24 +115,6 @@ namespace
         // gamma / std
         ggml_tensor* a = ggml_div(ctx, ggml_reshape_4d(ctx, gamma, 1, 1, C, 1), perChannel(ggml_sqrt(ctx, var)));
         return ggml_add(ctx, ggml_mul(ctx, d, a), ggml_reshape_4d(ctx, beta, 1, 1, C, 1));
-    }
-
-    template <class F>
-    void parallelRun(std::vector<F>& jobs)
-    {
-        std::vector<std::thread> pool;
-
-        for (size_t i = 1; i < jobs.size(); i++) {
-            pool.emplace_back(jobs[i]);
-        }
-
-        if (!jobs.empty()) {
-            jobs[0]();
-        }
-
-        for (auto& t: pool) {
-            t.join();
-        }
     }
 } // namespace
 
@@ -476,6 +456,8 @@ DrumNets::DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk)
         e->g2_b = mf.hostF32(q + ".gate2.b");
         mExperts.push_back(std::move(e));
     }
+
+    DTT_CHECK_MODEL(!mExperts.empty(), "no drum experts");
 }
 
 DrumNets::~DrumNets() = default;
@@ -636,6 +618,7 @@ void DrumNets::trunk(Exec& ex,
                      const Net& w,
                      const std::vector<float>& c,
                      int N,
+                     int threads,
                      std::vector<float>& h,
                      std::vector<float>& z,
                      std::vector<float>& v) const
@@ -667,7 +650,7 @@ void DrumNets::trunk(Exec& ex,
 
     const int H = w.gru.hidden();
     std::vector<float> y(static_cast<size_t>(N) * 2 * H);
-    w.gru.runBoth(gi.data(), N, y.data());
+    w.gru.runBoth(gi.data(), N, y.data(), threads);
 
     // GRU block output + residual, song attention, the heads' projections
     std::vector<float> tg;
@@ -703,24 +686,11 @@ void DrumNets::trunk(Exec& ex,
     DTT_CHECK(tstride == nt * 6 * th, "tower projections: %d columns for %d towers of %d", tstride, nt, th);
     std::vector<float> tout(static_cast<size_t>(N) * nt * 2 * th);
     const int ostride = nt * 2 * th;
-    {
-        std::vector<std::function<void()>> jobs;
-
-        for (int g = 0; g < nt; g++) {
-            for (int dir = 0; dir < 2; dir++) {
-                jobs.emplace_back([&, g, dir] {
-                    w.towers[g].gru.run(dir,
-                                        tg.data() + g * 6 * th + dir * 3 * th,
-                                        tstride,
-                                        N,
-                                        tout.data() + g * 2 * th + dir * th,
-                                        ostride);
-                });
-            }
-        }
-
-        parallelRun(jobs);
-    }
+    parallelFor(2 * nt, threads, [&](int job) {
+        const int g = job / 2, dir = job % 2;
+        w.towers[g].gru.run(
+            dir, tg.data() + g * 6 * th + dir * 3 * th, tstride, N, tout.data() + g * 2 * th + dir * th, ostride);
+    });
 
     for (int g = 0; g < nt; g++) {
         const auto& tw = w.towers[g];
@@ -909,6 +879,7 @@ float DrumNets::expert(Exec& ex,
                        const Expert& w,
                        const float* feats,
                        int T,
+                       int threads,
                        std::vector<float>& base,
                        std::vector<float>& drum,
                        std::vector<float>& timp,
@@ -918,7 +889,7 @@ float DrumNets::expert(Exec& ex,
     const bool long_path = T > mChunk + 2 * mMargin;
     const auto c = embed(ex, w.base, feats, stride, T, long_path);
     std::vector<float> h0, z0, v0;
-    trunk(ex, w.base, c, N, h0, z0, v0);
+    trunk(ex, w.base, c, N, threads, h0, z0, v0);
 
     // CQBranch input: level-free (minus the mean over the whole song, / 4),
     // stacked with itself shifted up 14 and 24 bands
@@ -1022,7 +993,7 @@ float DrumNets::expert(Exec& ex,
     // the adapter's 2-layer bidirectional GRU: recurrences on the host, the second layer's projections in a graph
     const int Hr = w.rnn[0].hidden();
     std::vector<float> r(static_cast<size_t>(N) * 2 * Hr);
-    w.rnn[0].runBoth(gi1.data(), N, r.data());
+    w.rnn[0].runBoth(gi1.data(), N, r.data(), threads);
 
     for (size_t l = 1; l < w.rnn.size(); l++) {
         std::vector<float> gi;
@@ -1037,7 +1008,7 @@ float DrumNets::expert(Exec& ex,
         }
 
         std::vector<float> out(static_cast<size_t>(N) * 2 * w.rnn[l].hidden());
-        w.rnn[l].runBoth(gi.data(), N, out.data());
+        w.rnn[l].runBoth(gi.data(), N, out.data(), threads);
         r.swap(out);
     }
 
@@ -1117,47 +1088,22 @@ DrumProbs DrumNets::run(const float* feats, int T0, bool all_models) const
     P.K = K;
     P.KT = KT;
 
-    // the experts (always: the router needs them). On a GPU they run in parallel threads that take turns on the
-    // backend, so one expert's host GRUs overlap the others' graphs. On the CPU backend the graphs use every core and
-    // ggml's spinning workers degrade badly next to busy threads: one after the other.
-    const size_t n_ex = mExperts.size();
+    // the experts (always: the router needs them). On a GPU they run side by side, taking turns on the backend, so one
+    // expert's host GRUs overlap the others' graphs. On the CPU backend the graphs use every thread and ggml's spinning
+    // workers degrade badly next to busy threads: one after the other.
     struct Out {
         std::vector<float> base, drum, timp, vel;
         float router = 0;
-        std::exception_ptr err;
     };
 
+    const int n_ex = static_cast<int>(mExperts.size());
+    const int side_by_side = mBe.isCpu() ? 1 : std::min(n_ex, mBe.threads());
+    const int threads_each = mBe.threads() / side_by_side;
     std::vector<Out> outs(n_ex);
-    auto one = [&](size_t i) {
-        try {
-            Out& o = outs[i];
-            o.router = expert(ex, *mExperts[i], feats, T, o.base, o.drum, o.timp, o.vel);
-        } catch (...) {
-            outs[i].err = std::current_exception();
-        }
-    };
-
-    if (!mBe.isCpu() && n_ex > 1) {
-        std::vector<std::thread> pool;
-
-        for (size_t i = 0; i < n_ex; i++) {
-            pool.emplace_back(one, i);
-        }
-
-        for (auto& t: pool) {
-            t.join();
-        }
-    } else {
-        for (size_t i = 0; i < n_ex; i++) {
-            one(i);
-        }
-    }
-
-    for (auto& o: outs) {
-        if (o.err) {
-            std::rethrow_exception(o.err);
-        }
-    }
+    parallelFor(n_ex, side_by_side, [&](int i) {
+        Out& o = outs[i];
+        o.router = expert(ex, *mExperts[i], feats, T, threads_each, o.base, o.drum, o.timp, o.vel);
+    });
 
     // probabilities(): sigmoid(base + (drum - base)), as during training; the mean over the experts accumulates in
     // float32 in order and divides in float64 (numpy's mean of a float32 stack by an intp count)
@@ -1202,7 +1148,7 @@ DrumProbs DrumNets::run(const float* feats, int T0, bool all_models) const
     if (all_models || P.router < static_cast<double>(mThRouter)) {
         const auto c = embed(ex, *mKit, feats, stride, T, T > mKitLongAbove);
         std::vector<float> h, z, v;
-        trunk(ex, *mKit, c, N, h, z, v);
+        trunk(ex, *mKit, c, N, mBe.threads(), h, z, v);
         P.kit.resize(nk);
         P.kit_vel.resize(nk);
 

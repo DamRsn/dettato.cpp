@@ -1,12 +1,11 @@
 #include "dsp/resample.hpp"
 
-#include "common.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
-#include <thread>
+
+#include "parallel.hpp"
 
 namespace dtt
 {
@@ -69,44 +68,26 @@ std::vector<float> resample(const float* x, size_t n, double sr_in, double sr_ou
     const double gain = fc;
     const auto& tab = kernelTable();
 
-    auto work = [&](size_t k0, size_t k1) {
-        for (size_t k = k0; k < k1; k++) {
-            const double t = static_cast<double>(k) * step;
-            const long i0 = static_cast<long>(std::ceil(t - half));
-            const long i1 = static_cast<long>(std::floor(t + half));
-            double acc = 0.0;
+    parallelFor(m, threads, [&](size_t k) {
+        const double t = static_cast<double>(k) * step;
+        const long i0 = static_cast<long>(std::ceil(t - half));
+        const long i1 = static_cast<long>(std::floor(t + half));
+        double acc = 0.0;
 
-            for (long i = std::max(0L, i0); i <= std::min(static_cast<long>(n) - 1, i1); i++) {
-                const double u = std::abs(t - static_cast<double>(i)) * fc * TABLE_RES; // table index
-                const size_t j = static_cast<size_t>(u);
+        for (long i = std::max(0L, i0); i <= std::min(static_cast<long>(n) - 1, i1); i++) {
+            const double u = std::abs(t - static_cast<double>(i)) * fc * TABLE_RES; // table index
+            const size_t j = static_cast<size_t>(u);
 
-                if (j + 1 >= tab.size()) {
-                    continue;
-                }
-
-                const double f = u - static_cast<double>(j);
-                acc += x[i] * (tab[j] + f * (tab[j + 1] - tab[j]));
+            if (j + 1 >= tab.size()) {
+                continue;
             }
 
-            y[k] = static_cast<float>(acc * gain);
+            const double f = u - static_cast<double>(j);
+            acc += x[i] * (tab[j] + f * (tab[j + 1] - tab[j]));
         }
-    };
 
-    const int nt = threads > 0 ? threads : defaultThreadCount();
-    std::vector<std::thread> pool;
-    const size_t chunk = (m + nt - 1) / nt;
-
-    for (int i = 0; i < nt; i++) {
-        const size_t a = i * chunk, b = std::min(m, a + chunk);
-
-        if (a < b) {
-            pool.emplace_back(work, a, b);
-        }
-    }
-
-    for (auto& t: pool) {
-        t.join();
-    }
+        y[k] = static_cast<float>(acc * gain);
+    });
 
     return y;
 }

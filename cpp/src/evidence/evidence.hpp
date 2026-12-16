@@ -62,6 +62,7 @@ public:
 
 private:
     std::unique_ptr<ev::RepairerNet> mNet;
+    int mThreads;
     float mOnTh, mV2Th, mFrTh, mOffTh;
 
     // stored as float32; no float32 lies between 0.4 / 0.6 and their float32 roundings, so P >= th decides as in Python
