@@ -65,7 +65,6 @@ add_library(dettato_ggml STATIC
     src/error.cpp
     src/log.cpp
     src/backend.cpp
-    src/cpu_threads.cpp
     src/graph.cpp
     src/model_file.cpp
     src/dsp/resample.cpp

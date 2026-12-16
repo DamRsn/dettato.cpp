@@ -94,8 +94,10 @@ both libraries on one ggml. Two differences matter:
   f32 weights.
 - A failed `ggml_gallocr_reserve` leaves the allocator half-assigned: start over with a fresh allocator.
 - ggml's CPU threads slow down sharply when they share cores with other work; the drums therefore run after the grouper
-  on a CPU, and in parallel only on a GPU, and the default thread count is the physical performance cores
-  (`cpu_threads.cpp`).
+  on a CPU, and in parallel only on a GPU, and the default thread count is not every logical CPU
+  (`defaultThreadCount()` in `backend.cpp`).
+- Host code that runs on several threads goes through `parallelFor` (`parallel.hpp`) with `Backend::threads()`: an
+  exception on a thread of one's own would end the process.
 - A network's compute buffer is host memory on the CPU: the pipeline drops the transcriber and the grouper's graph after
   their last use in a call and builds them again for the next (milliseconds).
 - A GPU backend stages each tensor read in a host buffer as large as the read and keeps it: the taps (100 MB per window

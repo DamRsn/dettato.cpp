@@ -37,10 +37,13 @@ Windows, a build with the Vulkan backend on a machine without a Vulkan loader (`
 `LoadOptions::device` is an index into that list. Left empty, `load()` picks the first discrete GPU, else the first
 integrated one, else the CPU; when that GPU cannot run one of the networks, cannot start or has no room for the weights,
 it loads on the CPU instead and `error_detail` says why. A device chosen by index is never swapped: it loads there or
-fails. `LoadOptions::n_threads` sets the CPU backend's threads and the host
-code's. 0 = one per physical performance core the process may use (not efficiency cores or hyper-thread siblings, and
-within a container's CPU quota): ggml's threads wait for each other at every graph node, so a slow or shared core holds
-all of them back, and a plugin's host needs cores of its own.
+fails.
+
+`LoadOptions::n_threads` is the one thread count: the CPU backend's, and the most any stage of the host code starts.
+Stages that overlap start theirs side by side: the front end of the next windows, the network and the bookkeeping of the
+last ones, and on a GPU the drums. 0 = the performance cores on a Mac, half the logical CPUs elsewhere, and not all of
+them: ggml's threads wait for each other at every graph node, so a slow or shared core holds all of them back, and a
+plugin's host needs cores of its own.
 
 ## Loading
 

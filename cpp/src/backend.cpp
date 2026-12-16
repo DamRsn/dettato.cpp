@@ -4,13 +4,16 @@
 #include <cctype>
 #include <map>
 #include <mutex>
+#include <thread>
 
 #include <ggml-cpu.h>
 
 #include "common.hpp"
 #include "log.hpp"
 
-#if defined(_WIN32)
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -22,6 +25,20 @@
 
 namespace dtt
 {
+
+int defaultThreadCount()
+{
+#if defined(__APPLE__)
+    int performance_cores = 0; // absent on an Intel Mac, which has hyper-threading
+    size_t size = sizeof(performance_cores);
+
+    if (sysctlbyname("hw.perflevel0.physicalcpu", &performance_cores, &size, nullptr, 0) == 0
+        && performance_cores > 0) {
+        return performance_cores;
+    }
+#endif
+    return std::max(1, static_cast<int>(std::thread::hardware_concurrency() / 2));
+}
 
 bool Backend::isGpu(ggml_backend_dev_t dev)
 {

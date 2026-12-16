@@ -43,10 +43,6 @@ inline std::string
     return s;
 }
 
-/** CPU threads when the caller did not choose: the physical performance cores this process may use
- *  (cpu_threads.cpp). */
-int defaultThreadCount();
-
 /** Throws a Failure with this Error unless cond holds; the rest is its message, printf style. */
 #define DTT_REQUIRE(error, cond, ...)                                                                                  \
     do {                                                                                                               \

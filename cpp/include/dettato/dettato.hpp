@@ -44,7 +44,7 @@ struct LoadOptions {
      */
     std::optional<size_t> device;
 
-    /** CPU threads; 0 = one per physical performance core the process may use. */
+    /** CPU threads; 0 = the performance cores on a Mac, half the logical CPUs elsewhere. */
     int n_threads = 0;
 
     /** Polled during loading; returning true makes load() return Error::Cancelled. */

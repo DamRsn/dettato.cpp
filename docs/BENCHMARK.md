@@ -91,11 +91,11 @@ The transcriber network takes about 111 ms per 8 s window on the RTX 5060, two w
 end and reading the hidden states back; PyTorch with CUDA: about 92 ms for the network). The gap is elementwise passes
 over large f32 tensors (bias adds, residuals, GELU, layout copies) that ggml's Vulkan backend does not fuse.
 
-**CPU.** Core Ultra 7 265K on its 8 performance cores (the default thread count), f16 weights: 147-170 s over three
+**CPU.** Core Ultra 7 265K (8 performance and 12 efficiency cores) with 8 threads, f16 weights: 147-170 s over three
 runs on a machine that was also running other jobs, of which the transcriber 114-135 s, the grouper 25 s and the drums
 11 s. The Python package on the CPU: about 30 minutes (estimated from its first pass, not run to the end). ggml's CPU
 backend slows down sharply when its threads share cores with other work (the drum graphs measured 8x slower at 20
-threads on a busy machine), which is why the default is the physical performance cores and not every logical CPU.
+threads on a busy machine), which is why the default is half the logical CPUs (10 here) and not all of them.
 
 **Integrated GPU.** On the same machine's Intel Arc graphics (Arrow Lake, Mesa Vulkan driver) the pipeline runs and
 gives the CPU's notes (30 s clip: the same pitched notes, drum hits and tracks), but takes 231 s for the song, slower

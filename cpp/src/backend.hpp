@@ -10,6 +10,14 @@
 namespace dtt
 {
 
+/**
+ * CPU threads when the caller did not choose. ggml's threads wait for each other at every graph node, so a core that is
+ * slower than the others or busy with something else holds all of them back, and a plugin's host needs cores of its own.
+ * On a Mac: the performance cores. Elsewhere: half the logical CPUs, about the physical cores where there is
+ * hyper-threading.
+ */
+int defaultThreadCount();
+
 /** The one ggml backend every network of a pipeline runs on. */
 class Backend
 {
@@ -25,7 +33,10 @@ public:
 
     ggml_backend_t get() const { return mBackend.get(); }
     bool isCpu() const { return mIsCpu; }
+
+    /** The thread count of the pipeline: of the CPU backend, and the most any stage of the host code starts. */
     int threads() const { return mThreads; }
+
     const std::string& name() const { return mName; }
 
     /** Compute a graph; throws on failure, and Error::Cancelled when the check of setCancel() stopped it. */
