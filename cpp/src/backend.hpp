@@ -11,10 +11,9 @@ namespace dtt
 {
 
 /**
- * CPU threads when the caller did not choose. ggml's threads wait for each other at every graph node, so a core that is
- * slower than the others or busy with something else holds all of them back, and a plugin's host needs cores of its own.
- * On a Mac: the performance cores. Elsewhere: half the logical CPUs, about the physical cores where there is
- * hyper-threading.
+ * CPU threads when the caller did not choose: the performance cores on a Mac, elsewhere half the logical CPUs (about
+ * the physical cores where there is hyper-threading). Not all of them: ggml's threads wait for each other at every
+ * graph node, so a core that is slow or busy holds all of them back, and a plugin's host needs cores of its own.
  */
 int defaultThreadCount();
 

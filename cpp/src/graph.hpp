@@ -18,7 +18,8 @@ class Backend;
  *     ggml_tensor* x = g.input(GGML_TYPE_F32, {D, N});
  *     ggml_tensor* y = linear(g.ctx(), w, b, x);
  *     g.output(y, "y");
- *     g.finalize("the evidence repairer");      // op-support check + allocation; throws with the first bad op
+ *     g.checkOps("the evidence repairer");
+ *     g.allocate("the evidence repairer");
  *     ... ggml_backend_tensor_set(x, ...); g.compute(); ggml_backend_tensor_get(y, ...);
  *
  * Inputs are re-set before every compute (the allocator may reuse their memory once the graph has consumed them).
@@ -42,8 +43,11 @@ public:
     /** Adds a tensor to the graph without marking it as an output (e.g. a set_rows chain). */
     void expand(ggml_tensor* t);
 
-    /** Checks every op against the backend, then allocates. what names the network in the error. */
-    void finalize(const char* what);
+    /** Throws Error::DeviceUnavailable when the backend cannot run the graph. what names the network in the error. */
+    void checkOps(const char* what) const;
+
+    /** Allocates the compute buffer, or throws Error::OutOfMemory. Needed before the inputs are set. */
+    void allocate(const char* what);
     void compute() const;
 
 private:

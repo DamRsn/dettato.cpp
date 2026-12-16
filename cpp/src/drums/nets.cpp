@@ -267,8 +267,14 @@ namespace
 class DrumNets::Exec
 {
 public:
-    explicit Exec(const Backend& be)
+    enum class Mode {
+        Run,
+        Check, // compute() only checks that the backend has every op, and get() gives zeros
+    };
+
+    explicit Exec(const Backend& be, Mode mode = Mode::Run)
         : mBe(be)
+        , mMode(mode)
     {
         resetAllocator();
     }
@@ -316,6 +322,10 @@ public:
     {
         mBe.requireSupported(mGraph, what);
 
+        if (mMode == Mode::Check) {
+            return;
+        }
+
         if (!ggml_gallocr_alloc_graph(mAlloc.get(), mGraph)) {
             // a failed reserve leaves the allocator with no buffer but the failed graph's assignments: a later graph
             // that fits them would be placed in a null buffer. Start over with a fresh allocator.
@@ -332,11 +342,15 @@ public:
         mBe.compute(mGraph);
     }
 
-    static std::vector<float> get(ggml_tensor* t)
+    std::vector<float> get(ggml_tensor* t) const
     {
         DTT_CHECK(t->type == GGML_TYPE_F32 && ggml_is_contiguous(t), "%s: not a contiguous f32 tensor", t->name);
         std::vector<float> v(static_cast<size_t>(ggml_nelements(t)));
-        ggml_backend_tensor_get(t, v.data(), 0, ggml_nbytes(t));
+
+        if (mMode == Mode::Run) {
+            ggml_backend_tensor_get(t, v.data(), 0, ggml_nbytes(t));
+        }
+
         return v;
     }
 
@@ -379,6 +393,7 @@ private:
     void resetAllocator() { mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get()))); }
 
     const Backend& mBe;
+    const Mode mMode;
     std::mutex mMutex;
     ggml_context_ptr mCtx;
     ggml_gallocr_ptr mAlloc;
@@ -458,6 +473,7 @@ DrumNets::DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk)
     }
 
     DTT_CHECK_MODEL(!mExperts.empty(), "no drum experts");
+    checkOps();
 }
 
 DrumNets::~DrumNets() = default;
@@ -547,7 +563,7 @@ std::vector<float> DrumNets::embedChunk(Exec& ex, const Net& w, const float* fea
         // CPU backend: the recurrence on the host (20 unrolled steps would be ~700 nodes, each a thread barrier)
         ex.output(gi);
         ex.compute("the drum stem");
-        const auto g = Exec::get(gi);
+        const auto g = ex.get(gi);
         std::vector<float> y(static_cast<size_t>(N) * mW);
         w.bgru.run(g.data(), static_cast<int>(N), static_cast<int>(F), y.data(), mBe.threads());
         return y;
@@ -590,7 +606,7 @@ std::vector<float> DrumNets::embedChunk(Exec& ex, const Net& w, const float* fea
     ggml_tensor* y = lin(ctx, w.proj_w, w.proj_b, zc); // [W, N]
     ex.output(y);
     ex.compute("the drum stem");
-    return Exec::get(y);
+    return ex.get(y);
 }
 
 std::vector<float> DrumNets::embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path) const
@@ -644,8 +660,8 @@ void DrumNets::trunk(Exec& ex,
         ex.output(g);
         ex.compute("the drum conv block");
 
-        x1 = Exec::get(y1);
-        gi = Exec::get(g);
+        x1 = ex.get(y1);
+        gi = ex.get(g);
     }
 
     const int H = w.gru.hidden();
@@ -672,10 +688,10 @@ void DrumNets::trunk(Exec& ex,
         }
 
         ex.compute("the drum trunk");
-        h = Exec::get(hh);
-        z = Exec::get(zr);
-        v = Exec::get(vv);
-        tg = Exec::get(t);
+        h = ex.get(hh);
+        z = ex.get(zr);
+        v = ex.get(vv);
+        tg = ex.get(t);
     }
 
     // family towers: one bidirectional GRU each over the whole song, then its head writes its keys
@@ -812,7 +828,7 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
                 ex.output(rs);
                 ex.output(rs2);
                 ex.compute("the drum cq branch statistics");
-                const auto r1 = Exec::get(rs), r2 = Exec::get(rs2);
+                const auto r1 = ex.get(rs), r2 = ex.get(rs2);
 
                 // the window's own frames: feature frames [2 u0, 2 u1) for layer 0,
                 // frames [u0, u1) at half rate after it
@@ -831,7 +847,7 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
                 ggml_tensor* cqo = cqProj(ctx, w, x); // [D, window frames]
                 ex.output(cqo);
                 ex.compute("the drum cq branch");
-                const auto o = Exec::get(cqo);
+                const auto o = ex.get(cqo);
                 const int D = static_cast<int>(cqo->ne[0]);
 
                 if (out.empty()) {
@@ -972,7 +988,7 @@ float DrumNets::expert(Exec& ex,
         ggml_tensor* cqo = cqProj(ctx, w, x);
         ex.output(cqo);
         ex.compute("the drum cq branch");
-        cq = Exec::get(cqo);
+        cq = ex.get(cqo);
     }
 
     {
@@ -987,7 +1003,7 @@ float DrumNets::expert(Exec& ex,
         ggml_tensor* g1 = lin(ctx, w.rnn_ih_w[0], w.rnn_ih_b[0], at);
         ex.output(g1);
         ex.compute("the drum adapter input");
-        gi1 = Exec::get(g1);
+        gi1 = ex.get(g1);
     }
 
     // the adapter's 2-layer bidirectional GRU: recurrences on the host, the second layer's projections in a graph
@@ -1004,7 +1020,7 @@ float DrumNets::expert(Exec& ex,
             ggml_tensor* g = lin(ctx, w.rnn_ih_w[l], w.rnn_ih_b[l], x);
             ex.output(g);
             ex.compute("the drum adapter GRU projections");
-            gi = Exec::get(g);
+            gi = ex.get(g);
         }
 
         std::vector<float> out(static_cast<size_t>(N) * 2 * w.rnn[l].hidden());
@@ -1030,9 +1046,9 @@ float DrumNets::expert(Exec& ex,
         }
 
         ex.compute("the drum adapter");
-        ln = Exec::get(l2);
-        delta = Exec::get(dl);
-        timp = Exec::get(tp);
+        ln = ex.get(l2);
+        delta = ex.get(dl);
+        timp = ex.get(tp);
     }
 
     // router: the gate on the LayerNorm output's mean over the whole recording
@@ -1078,11 +1094,30 @@ float DrumNets::expert(Exec& ex,
     return router;
 }
 
-DrumProbs DrumNets::run(const float* feats, int T0, bool all_models) const
+DrumProbs DrumNets::run(const float* feats, int T, bool all_models) const
+{
+    Exec ex(mBe);
+    return run(ex, feats, T, all_models);
+}
+
+void DrumNets::checkOps() const
+{
+    // Every model over 2 s of silence, then the cq branch as a long song has it. Short, because the recurrences do run:
+    // a limit on the size of a tensor shows in the transcriber's check, whose tensors are larger than a stem window's.
+    constexpr int T = 200;
+    const std::vector<float> silence(static_cast<size_t>(T) * std::max(mNMel + mNCq, 3 * mNCq), 0.0f);
+    Exec ex(mBe, Exec::Mode::Check);
+    run(ex, silence.data(), T, true);
+
+    if (mCqChunk > 0) {
+        cqChunked(ex, *mExperts.front(), silence.data(), T);
+    }
+}
+
+DrumProbs DrumNets::run(Exec& ex, const float* feats, int T0, bool all_models) const
 {
     const int T = T0 / 2 * 2, N = T / 2, K = mK, KT = mKT;
     const int stride = mNMel + mNCq;
-    Exec ex(mBe);
     DrumProbs P;
     P.N = N;
     P.K = K;

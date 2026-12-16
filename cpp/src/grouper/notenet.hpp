@@ -45,6 +45,9 @@ public:
     int nTaps() const { return mNTaps; }
     int tapDim() const { return mTapDim; }
 
+    /** Throws when the backend cannot run a batch of B windows of N notes and Tf 10 ms frames. */
+    void checkOps(int B, int N, int Tf);
+
     /** One batch's inputs, filled by the caller (sizes for B windows of N notes, Tf 10 ms frames). */
     struct Inputs {
         int B = 0, N = 0, Tf = 0;
@@ -98,7 +101,9 @@ private:
     struct LBlockW;
     struct LAttnW;
     struct BlockW;
-    void build(int B, int N, int Tf);
+
+    /** The graph for such a batch, its ops checked, its buffer not allocated. */
+    std::unique_ptr<Graph> build(int B, int N, int Tf);
     ggml_tensor* lblock(ggml_context* ctx, ggml_tensor* x, const LBlockW& w, int dil);
     ggml_tensor* lattn(ggml_context* ctx, ggml_tensor* x, const LAttnW& w);
     ggml_tensor* block(ggml_context* ctx, Graph& g, ggml_tensor* x, const BlockW& w, int N, int B);

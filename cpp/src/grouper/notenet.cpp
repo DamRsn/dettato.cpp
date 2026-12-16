@@ -42,6 +42,7 @@ struct NoteNet::Graph {
 
 namespace
 {
+    constexpr const char* NAME = "the grouper"; // in error messages
     constexpr int MAX_NODES = 4096;
     constexpr float LN_EPS = 1e-5f; // nn.LayerNorm
     constexpr float LN2D_EPS = 1e-6f; // model.py LayerNorm2d
@@ -175,13 +176,13 @@ ggml_tensor* NoteNet::block(ggml_context* ctx, Graph& g, ggml_tensor* x, const B
     return ggml_add(ctx, x, linear(ctx, w.ff2_w, w.ff2_b, h));
 }
 
-void NoteNet::build(int B, int N, int Tf)
+void NoteNet::checkOps(int B, int N, int Tf)
 {
-    if (mG && mG->B == B && mG->N == N && mG->Tf == Tf) {
-        return;
-    }
+    build(B, N, Tf);
+}
 
-    mG.reset(); // free the previous compute buffer first
+std::unique_ptr<NoteNet::Graph> NoteNet::build(int B, int N, int Tf)
+{
     auto G = std::make_unique<Graph>();
     G->B = B;
     G->N = N;
@@ -294,8 +295,8 @@ void NoteNet::build(int B, int N, int Tf)
     G->heads = linear(ctx, mf.tensor("gr.heads.w"), mf.tensor("gr.heads.b"), G->hidden);
     sg.output(G->hidden, "h");
     sg.output(G->heads, "heads");
-    sg.finalize("the grouper");
-    mG = std::move(G);
+    sg.checkOps(NAME);
+    return G;
 }
 
 void NoteNet::resize(Inputs& in, int B, int N, int Tf, const GroupFront& fr) const
@@ -441,7 +442,13 @@ void NoteNet::release()
 
 void NoteNet::run(const Inputs& in)
 {
-    build(in.B, in.N, in.Tf);
+    if (!mG || mG->B != in.B || mG->N != in.N || mG->Tf != in.Tf) {
+        mG.reset(); // free the previous compute buffer first
+        std::unique_ptr<Graph> graph = build(in.B, in.N, in.Tf);
+        graph->g->allocate(NAME);
+        mG = std::move(graph);
+    }
+
     Graph& g = *mG;
     const size_t NB = static_cast<size_t>(in.N) * in.B;
     auto set = [](ggml_tensor* t, const void* data, size_t bytes) {

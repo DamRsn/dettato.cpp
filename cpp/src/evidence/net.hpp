@@ -24,7 +24,7 @@ namespace dtt::ev
  * two MLPs, the 9 transformer blocks and the heads run as one ggml graph. A window of n notes runs padded to a bucket
  * of 64 tokens (padded keys masked); queries are processed in chunks of up to 512 so the score matrices stay small for
  * big windows. One graph is alive at a time and rebuilt when the bucket changes
- * (the caller runs windows grouped by bucket).
+ * (the caller runs windows grouped by bucket). The constructor checks that the backend can run the biggest.
  */
 class RepairerNet
 {
@@ -66,7 +66,9 @@ public:
 
 private:
     struct Graph;
-    void build(int Np);
+
+    /** The graph for windows padded to Np notes, its ops checked, its buffer not allocated. */
+    std::unique_ptr<Graph> build(int Np);
     ggml_tensor*
         block(ggml_context* ctx, ggml_tensor* x, int i, ggml_tensor* C3, ggml_tensor* S3, ggml_tensor* mask, int Np);
 

@@ -25,6 +25,7 @@ namespace
 
     // `2 * math.pi * x` with x a float32 tensor: the Python product 2 * math.pi, cast to float32 by the tensor op
     constexpr float TWO_PI_F = static_cast<float>(2.0 * 3.141592653589793);
+    constexpr const char* NAME = "the evidence repairer"; // in error messages
     constexpr int MAX_NODES = 8192;
 
     int ceilLog2(int64_t x)
@@ -167,6 +168,8 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
     w.head_w = mf.tensor(p + ".head.w");
     w.head_b = mf.tensor(p + ".head.b");
     DTT_CHECK_MODEL(w.head_b->ne[0] == N_OUT, "head width %lld", static_cast<long long>(w.head_b->ne[0]));
+
+    build(bucket(mMaxWin)); // for its check of the ops; run() builds the graphs it needs
 }
 
 RepairerNet::~RepairerNet() = default;
@@ -345,9 +348,8 @@ ggml_tensor* RepairerNet::block(
     return ggml_add(ctx, x, linear(ctx, w.w2, nullptr, g));
 }
 
-void RepairerNet::build(int Np)
+std::unique_ptr<RepairerNet::Graph> RepairerNet::build(int Np)
 {
-    mG.reset();
     auto G = std::make_unique<Graph>(mBe);
     StaticGraph& sg = G->g;
     ggml_context* ctx = sg.ctx();
@@ -378,8 +380,8 @@ void RepairerNet::build(int Np)
     x = ggml_rms_norm(ctx, x, RMS_EPS); // bb.norm's weight is folded into the heads
     G->out = linear(ctx, w.head_w, w.head_b, x); // [N_OUT, Np]
     sg.output(G->out, "out");
-    sg.finalize("the evidence repairer");
-    mG = std::move(G);
+    sg.checkOps(NAME);
+    return G;
 }
 
 void RepairerNet::run(int n,
@@ -394,7 +396,10 @@ void RepairerNet::run(int n,
     const int Np = bucket(n);
 
     if (!mG || mG->Np != Np) {
-        build(Np);
+        mG.reset(); // free the previous compute buffer first
+        std::unique_ptr<Graph> graph = build(Np);
+        graph->g.allocate(NAME);
+        mG = std::move(graph);
     }
 
     const int D = mD, hd = mHd, Qc = mG->Qc;

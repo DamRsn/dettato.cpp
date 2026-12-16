@@ -89,6 +89,9 @@ both libraries on one ggml. Two differences matter:
   given its memory back when the CPU is tried.
 - A failed `GGML_ASSERT` tries to attach a debugger and hides the message: set `GGML_NO_BACKTRACE=1`.
 - Graph inputs must be set before every compute: the allocator may reuse their memory once the graph has consumed them.
+- Every network's constructor checks that the backend has the ops of its graphs (`Backend::requireSupported`), built at
+  the sizes it runs them at, so that `load()` can fall back to the CPU. The drum graphs depend on the song: the drum
+  model goes through a short silence with its graphs checked and not computed (`DrumNets::checkOps`).
 - Views count as graph nodes: give `StaticGraph` headroom.
 - Vulkan's matmul and conv round f32 inputs through f16 internally: expect ~1e-3 relative differences on a GPU even with
   f32 weights.

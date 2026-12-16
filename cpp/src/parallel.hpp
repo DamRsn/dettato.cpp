@@ -8,9 +8,9 @@ namespace dtt
 {
 
 /**
- * Splits [0, n) into up to `threads` ranges and calls f(begin, end) for each, one of them on the calling thread. Returns
- * when all are done and rethrows what f threw. No thread outlives the call whatever throws, starting a thread included:
- * the future of a std::async waits for its thread when it is destroyed.
+ * Splits [0, n) into up to `threads` ranges and calls f(begin, end) for each, one of them on the calling thread.
+ * Returns when all are done and rethrows what f threw. No thread outlives the call whatever throws, starting a thread
+ * included: the future of a std::async waits for its thread when it is destroyed.
  */
 template <class Index, class F>
 void parallelRanges(Index n, int threads, const F& f)

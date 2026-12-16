@@ -63,6 +63,9 @@ Errors:
 `load()` and `transcribe()` do not throw: whatever is thrown inside them comes back as one of these, also by a worker
 thread or by a callback (`should_cancel` aside, which must not throw: ggml calls it from inside a graph on the CPU).
 
+`load()` builds the graphs of all four networks and asks the device about every operation in them, so a device that
+cannot run one is found here and not in the middle of a `transcribe()`.
+
 `LoadOptions::error_detail`, when set, receives the reason for a failure (for instance the ggml operation a device cannot
 run), for logs.
 

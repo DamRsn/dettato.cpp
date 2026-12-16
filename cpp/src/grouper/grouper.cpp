@@ -261,6 +261,12 @@ namespace
 
         return out;
     }
+
+    /** The audio of a window of notes, with its padding. */
+    long windowSamples(double window_s)
+    {
+        return std::lround((PAD0 + window_s + PAD1) * SR);
+    }
 } // namespace
 
 Grouper::Grouper(const ModelFile& mf, const Backend& be)
@@ -328,6 +334,7 @@ Grouper::Grouper(const ModelFile& mf, const Backend& be)
 
     // windows per network call: any batch gives the same per-note outputs; 4 bounds the GPU compute buffer
     mBatch = 4;
+    mNet->checkOps(mBatch, mMaxNotes, static_cast<int>(windowSamples(mWindowS) / GroupFront::HOP));
 }
 
 Grouper::~Grouper() = default;
@@ -1040,7 +1047,7 @@ GroupPredictions
 
     const double W = mWindowS;
     const auto jobs = songWindows(on_all, W, W * mWindowHop, mMaxNotes);
-    const long L = std::lround((PAD0 + W + PAD1) * SR);
+    const long L = windowSamples(W);
     const int Tf = static_cast<int>(L / GroupFront::HOP);
     const int C = mFront->channels(), F = mFront->bins(), NE = mFront->extBins();
     const size_t xs = static_cast<size_t>(C) * Tf * F;

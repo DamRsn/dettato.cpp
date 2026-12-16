@@ -47,9 +47,13 @@ void StaticGraph::expand(ggml_tensor* t)
     ggml_build_forward_expand(mGraph, t);
 }
 
-void StaticGraph::finalize(const char* what)
+void StaticGraph::checkOps(const char* what) const
 {
     mBe.requireSupported(mGraph, what);
+}
+
+void StaticGraph::allocate(const char* what)
+{
     mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get())));
     DTT_REQUIRE(Error::OutOfMemory,
                 ggml_gallocr_alloc_graph(mAlloc.get(), mGraph),

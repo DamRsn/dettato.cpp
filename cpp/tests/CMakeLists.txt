@@ -18,7 +18,8 @@ add_executable(dettato_tests
     ../tools/io/wav.cpp
 )
 target_link_libraries(dettato_tests PRIVATE dettato_ggml Catch2::Catch2WithMain)
-# ../src: what test_decode.cpp, test_dsp.cpp and test_parallel.cpp test is not in the public API. ../tools: the tool's io/.
+# ../src: what test_decode.cpp, test_dsp.cpp and test_parallel.cpp test is not in the public API.
+# ../tools: the tool's io/.
 target_include_directories(dettato_tests
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../tools
 )

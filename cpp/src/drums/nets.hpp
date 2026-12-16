@@ -61,6 +61,13 @@ public:
 
 private:
     class Exec;
+    DrumProbs run(Exec& ex, const float* feats, int T, bool all_models) const;
+
+    /**
+     * Throws when the backend lacks an op of any of the graphs: they are built as run() builds them, for a short input,
+     * and not computed. Their size follows the song, so every run() checks its own again.
+     */
+    void checkOps() const;
     std::vector<float> embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b) const;
     std::vector<float> embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path) const;
 
