@@ -295,9 +295,9 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
     auto build = [&] {
         ggml_init_params ip = {
             ggml_tensor_overhead() * MAX_NODES * 4 + ggml_graph_overhead_custom(MAX_NODES, false), nullptr, true};
-        mCtx = ggml_init(ip);
-        DTT_CHECK(mCtx != nullptr, "ggml_init failed");
-        ggml_context* ctx = mCtx;
+        mCtx.reset(ggml_init(ip));
+        DTT_REQUIRE(Error::OutOfMemory, mCtx != nullptr, "ggml_init failed");
+        ggml_context* ctx = mCtx.get();
         mGraph = ggml_new_graph_custom(ctx, MAX_NODES, false);
 
         const int B = mBatch, C = mC, L = mLanes;
@@ -409,27 +409,16 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
             break;
         }
 
-        ggml_free(mCtx);
-        mCtx = nullptr;
         mHidden = mStem = nullptr;
         build();
     }
 
-    const std::string bad = be.firstUnsupportedOp(mGraph);
-    DTT_CHECK(bad.empty(), "%s cannot run the transcriber: %s", be.name().c_str(), bad.c_str());
-    mAlloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(be.get()));
-    DTT_CHECK(ggml_gallocr_alloc_graph(mAlloc, mGraph), "cannot allocate the transcriber's compute buffer");
-}
-
-LaneNet::~LaneNet()
-{
-    if (mAlloc != nullptr) {
-        ggml_gallocr_free(mAlloc);
-    }
-
-    if (mCtx != nullptr) {
-        ggml_free(mCtx);
-    }
+    be.requireSupported(mGraph, "the transcriber");
+    mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(be.get())));
+    DTT_REQUIRE(Error::OutOfMemory,
+                ggml_gallocr_alloc_graph(mAlloc.get(), mGraph),
+                "cannot allocate the compute buffer of the transcriber on %s",
+                be.name().c_str());
 }
 
 void LaneNet::setInputs(const float* hcqt)

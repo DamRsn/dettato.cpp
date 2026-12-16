@@ -3,7 +3,7 @@
 #include <functional>
 #include <string>
 
-#include <ggml-backend.h>
+#include <ggml-cpp.h>
 
 #include "common.hpp"
 
@@ -20,16 +20,15 @@ public:
      * @param n_threads CPU threads; 0 picks defaultThreadCount().
      */
     Backend(const std::string& device, int n_threads);
-    ~Backend();
     Backend(const Backend&) = delete;
     Backend& operator=(const Backend&) = delete;
 
-    ggml_backend_t get() const { return mBackend; }
+    ggml_backend_t get() const { return mBackend.get(); }
     bool isCpu() const { return mIsCpu; }
     int threads() const { return mThreads; }
     const std::string& name() const { return mName; }
 
-    /** Compute a graph; throws on failure, and Cancelled when the check of setCancel() stopped it. */
+    /** Compute a graph; throws on failure, and Error::Cancelled when the check of setCancel() stopped it. */
     void compute(struct ggml_cgraph* graph) const;
 
     /**
@@ -37,16 +36,15 @@ public:
      * transcriber takes seconds there; a GPU graph a fraction of one); empty to clear it.
      */
     void setCancel(std::function<bool()> should_cancel) { mCancel = std::move(should_cancel); }
-    /** Throws Cancelled when the check of setCancel() says stop; for host work between graphs. */
-    void throwIfCancelled() const
-    {
-        if (mCancel && mCancel()) {
-            throw Cancelled();
-        }
-    }
+
+    /** Throws Error::Cancelled when the check of setCancel() says stop; for host work between graphs. */
+    void throwIfCancelled() const { DTT_REQUIRE(Error::Cancelled, !mCancel || !mCancel(), "cancelled"); }
 
     /** @return The first op of the graph the backend cannot run, as "OP (types)", or empty. */
     std::string firstUnsupportedOp(struct ggml_cgraph* graph) const;
+
+    /** Throws Error::DeviceUnavailable when the backend cannot run an op of the graph. what names the network. */
+    void requireSupported(struct ggml_cgraph* graph, const char* what) const;
 
     /**
      * Whether a matmul may broadcast its first operand over dim 3 (a [K, M, C, 1] x b [K, N, C, B]). ggml-vulkan before
@@ -63,8 +61,10 @@ public:
      */
     static size_t deviceCount();
 
+    static bool isGpu(ggml_backend_dev_t dev);
+
 private:
-    ggml_backend_t mBackend = nullptr;
+    ggml_backend_ptr mBackend;
     mutable int mBcast3 = -1; // matmulBroadcastsDim3(), probed once
     std::function<bool()> mCancel;
     bool mIsCpu = true;

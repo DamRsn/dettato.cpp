@@ -2,6 +2,7 @@
 // the CPU, about a minute in all); without it they are skipped.
 
 #include <catch2/catch_test_macros.hpp>
+#include <ggml-cpp.h>
 
 #include <algorithm>
 #include <chrono>
@@ -10,12 +11,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <mutex>
+#include <new>
 #include <numbers>
 #include <optional>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -108,6 +112,7 @@ TEST_CASE("describe() names every error", "[pure][api]")
                E::InvalidCheckpoint,
                E::UnsupportedCheckpointVersion,
                E::DeviceUnavailable,
+               E::OutOfMemory,
                E::Cancelled,
                E::InvalidArgument,
                E::Internal}) {
@@ -122,18 +127,98 @@ TEST_CASE("the CPU is always the last device", "[pure][api]")
     CHECK(d.back().backend == "CPU");
 }
 
-TEST_CASE("load() reports a missing file and a file that is not a checkpoint", "[pure][api]")
+namespace
 {
-    CHECK(dtt::Pipeline::load("this file does not exist.gguf").error() == dtt::Error::FileNotFound);
+/** A file in the temporary directory, removed again at the end of the test. */
+struct TempFile {
+    explicit TempFile(const char* name)
+        : path(std::filesystem::temp_directory_path() / name)
+    {
+    }
 
-    const auto p = std::filesystem::temp_directory_path() / "dettato_test_not_a_model.gguf";
-    std::ofstream(p, std::ios::binary) << "definitely not a GGUF file";
+    ~TempFile()
+    {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+
+    std::filesystem::path path;
+};
+
+/** load() on the CPU: its error, with the reason in why. */
+std::optional<dtt::Error>
+    loadError(const std::filesystem::path& path, std::string& why, std::function<void(float)> on_progress = {})
+{
+    dtt::LoadOptions o;
+    o.device = dtt::availableDevices().size() - 1;
+    o.error_detail = &why;
+    o.on_progress = std::move(on_progress);
+    const auto r = dtt::Pipeline::load(path, o);
+    return r.has_value() ? std::nullopt : std::optional(r.error());
+}
+} // namespace
+
+TEST_CASE("load() reports a missing file, a missing device and a file that is not a GGUF", "[pure][api]")
+{
+    std::string why;
+    CHECK(loadError("this file does not exist.gguf", why) == dtt::Error::FileNotFound);
+    CHECK(why == "this file does not exist.gguf");
+
+    const TempFile file("dettato_test_not_a_model.gguf");
+    std::ofstream(file.path, std::ios::binary) << "definitely not a GGUF file";
+    CHECK(loadError(file.path, why) == dtt::Error::InvalidCheckpoint);
+
     dtt::LoadOptions o;
     o.device = dtt::availableDevices().size(); // one past the CPU
-    CHECK(dtt::Pipeline::load(p, o).error() == dtt::Error::DeviceUnavailable);
-    o.device = dtt::availableDevices().size() - 1;
-    CHECK(dtt::Pipeline::load(p, o).error() == dtt::Error::InvalidCheckpoint);
-    std::filesystem::remove(p);
+    CHECK(dtt::Pipeline::load(file.path, o).error() == dtt::Error::DeviceUnavailable);
+}
+
+TEST_CASE("load() tells a GGUF of another model, of another version and a damaged one apart", "[pure][api]")
+{
+    const TempFile file("dettato_test_gguf.gguf");
+    const gguf_context_ptr gguf(gguf_init_empty());
+    const auto write = [&] { REQUIRE(gguf_write_to_file(gguf.get(), file.path.string().c_str(), false)); };
+    const char* version = "dettato.format_version";
+    std::string why;
+
+    write();
+    CHECK(loadError(file.path, why) == dtt::Error::InvalidCheckpoint); // of another model
+
+    gguf_set_val_u32(gguf.get(), version, 99);
+    write();
+    CHECK(loadError(file.path, why) == dtt::Error::UnsupportedCheckpointVersion);
+    CHECK(why.find("99") != std::string::npos);
+
+    gguf_set_val_str(gguf.get(), version, "1"); // a key of the wrong type, at which gguf aborts the process
+    write();
+    CHECK(loadError(file.path, why) == dtt::Error::InvalidCheckpoint);
+
+    gguf_set_val_u32(gguf.get(), version, 1);
+    write();
+    CHECK(loadError(file.path, why) == dtt::Error::InvalidCheckpoint); // no tensors
+
+    const ggml_context_ptr ctx(ggml_init({1 << 16, nullptr, false}));
+    ggml_tensor* tensor = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, 1000);
+    ggml_set_zero(tensor);
+    ggml_set_name(tensor, "some.weight");
+    gguf_add_tensor(gguf.get(), tensor);
+    write();
+    CHECK(loadError(file.path, why) == dtt::Error::InvalidCheckpoint); // without the networks' weights
+
+    std::filesystem::resize_file(file.path, std::filesystem::file_size(file.path) - 2000); // half a download
+    CHECK(loadError(file.path, why) == dtt::Error::InvalidCheckpoint);
+    CHECK(why.find("some.weight") != std::string::npos);
+}
+
+TEST_CASE("load() returns what a callback throws as an error", "[pure][api]")
+{
+    const TempFile file("dettato_test_throw.gguf");
+    std::ofstream(file.path, std::ios::binary) << "not read: the callback throws before";
+    std::string why;
+    CHECK(loadError(file.path, why, [](float) { throw std::bad_alloc(); }) == dtt::Error::OutOfMemory);
+    CHECK(loadError(file.path, why, [](float) { throw std::runtime_error("some reason"); }) == dtt::Error::Internal);
+    CHECK(why == "some reason");
+    CHECK(loadError(file.path, why, [](float) { throw 1; }) == dtt::Error::Internal);
 }
 
 TEST_CASE("the log callback says why a load failed, and max_level and an empty callback silence it", "[pure][api]")
@@ -299,7 +384,18 @@ TEST_CASE("transcribe() checks its arguments and can be cancelled", "[model]")
     CHECK(late.error() == dtt::Error::Cancelled);
     CHECK(waited_late < 10.0);
 
-    const auto silent = p.transcribe(std::vector<float>(16000 * 3, 0.0f), 16000.0); // and it still works after a cancel
+    // what a callback throws comes back as an error too
+    o.should_cancel = {};
+    o.on_progress = [](const dtt::Progress& pr) {
+        if (pr.stage == dtt::Stage::Repairing) {
+            throw std::bad_alloc();
+        }
+    };
+
+    CHECK(p.transcribe(testSignal(16000.0), 16000.0, o).error() == dtt::Error::OutOfMemory);
+    CHECK(!p.lastErrorMessage().empty());
+
+    const auto silent = p.transcribe(std::vector<float>(16000 * 3, 0.0f), 16000.0); // and it still works after those
     REQUIRE(silent.has_value());
     CHECK(silent->notes.empty());
 

@@ -25,12 +25,12 @@ namespace dtt
 DrumGru::DrumGru(const ModelFile& mf, const std::string& name)
 {
     ggml_tensor* w = mf.tensor(name + ".hh.w"); // ne [H, 3H, 2]
-    DTT_CHECK(w->ne[1] == 3 * w->ne[0] && w->ne[2] == 2, "%s.hh.w is not (2, 3H, H)", name.c_str());
+    DTT_CHECK_MODEL(w->ne[1] == 3 * w->ne[0] && w->ne[2] == 2, "%s.hh.w is not (2, 3H, H)", name.c_str());
     mH = static_cast<int>(w->ne[0]);
     const int H = mH, G = 3 * H;
     const auto wh = mf.hostF32(name + ".hh.w");
     const auto bh = mf.hostF32(name + ".hh.b");
-    DTT_CHECK(static_cast<int>(bh.size()) == 2 * G, "%s.hh.b size", name.c_str());
+    DTT_CHECK_MODEL(static_cast<int>(bh.size()) == 2 * G, "%s.hh.b size", name.c_str());
 
     for (int d = 0; d < 2; d++) {
         mWt[d].resize(static_cast<size_t>(H) * G);
@@ -152,7 +152,7 @@ DrumBandGru::DrumBandGru(const ModelFile& mf, const std::string& p)
     mProjB = mf.hostF32(p + ".bgru.proj.b");
     mW = static_cast<int>(mProjB.size());
     const int I = 4 * mM;
-    DTT_CHECK(static_cast<int>(pw.size()) == mW * I, "%s.bgru.proj.w is not (W, 4m)", p.c_str());
+    DTT_CHECK_MODEL(static_cast<int>(pw.size()) == mW * I, "%s.bgru.proj.w is not (W, 4m)", p.c_str());
     mProjT.resize(static_cast<size_t>(I) * mW);
 
     for (int o = 0; o < mW; o++) {

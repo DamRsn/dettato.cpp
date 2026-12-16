@@ -3,9 +3,7 @@
 #include <string>
 #include <vector>
 
-#include <ggml-alloc.h>
-#include <ggml-backend.h>
-#include <ggml.h>
+#include <ggml-cpp.h>
 
 namespace dtt
 {
@@ -29,11 +27,10 @@ class StaticGraph
 {
 public:
     StaticGraph(const Backend& be, int max_nodes);
-    ~StaticGraph();
     StaticGraph(const StaticGraph&) = delete;
     StaticGraph& operator=(const StaticGraph&) = delete;
 
-    ggml_context* ctx() const { return mCtx; }
+    ggml_context* ctx() const { return mCtx.get(); }
     ggml_cgraph* graph() const { return mGraph; }
 
     /** A new input tensor, ne fastest first (1-4 dims). */
@@ -51,9 +48,9 @@ public:
 
 private:
     const Backend& mBe;
-    ggml_context* mCtx = nullptr;
+    ggml_context_ptr mCtx;
     ggml_cgraph* mGraph = nullptr;
-    ggml_gallocr_t mAlloc = nullptr;
+    ggml_gallocr_ptr mAlloc;
 };
 
 /** y = w x + b with f32 accumulation (b may be null). w ne [K, M], x ne [K, N, ...]. */

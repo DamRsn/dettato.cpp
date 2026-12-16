@@ -4,8 +4,7 @@
 #include <string>
 #include <vector>
 
-#include <ggml-alloc.h>
-#include <ggml.h>
+#include <ggml-cpp.h>
 
 namespace dtt
 {
@@ -40,7 +39,6 @@ public:
             int frames10,
             Taps taps,
             Attention attention = Attention::Auto);
-    ~LaneNet();
     LaneNet(const LaneNet&) = delete;
     LaneNet& operator=(const LaneNet&) = delete;
 
@@ -80,9 +78,9 @@ private:
     // (Backend::matmulBroadcastsDim3), they are repeated per window
     bool mPmixBroadcast = true;
 
-    ggml_context* mCtx = nullptr;
+    ggml_context_ptr mCtx;
     ggml_cgraph* mGraph = nullptr;
-    ggml_gallocr_t mAlloc = nullptr;
+    ggml_gallocr_ptr mAlloc;
 
     ggml_tensor* mIn = nullptr;
     ggml_tensor* mPos = nullptr; // I32 [T40], rotary positions

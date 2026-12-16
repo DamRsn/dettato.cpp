@@ -2,21 +2,23 @@
 
 #include <cstdarg>
 #include <cstdio>
-#include <exception>
 #include <stdexcept>
 #include <string>
+
+#include "dettato/error.hpp"
 
 namespace dtt
 {
 
-/** Every internal failure is thrown as this; the public API turns it into an error value. */
+/** How the library's internals fail: with the Error the public API returns for it. */
 struct Failure : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
+    Failure(Error e, const std::string& why)
+        : std::runtime_error(why)
+        , error(e)
+    {
+    }
 
-/** Thrown when the caller's should_cancel says stop; the public API turns it into Error::Cancelled. */
-struct Cancelled : std::exception {
-    const char* what() const noexcept override { return "cancelled"; }
+    Error error;
 };
 
 #if defined(__GNUC__)
@@ -45,11 +47,18 @@ inline std::string
  *  (cpu_threads.cpp). */
 int defaultThreadCount();
 
-#define DTT_CHECK(cond, ...)                                                                                           \
+/** Throws a Failure with this Error unless cond holds; the rest is its message, printf style. */
+#define DTT_REQUIRE(error, cond, ...)                                                                                  \
     do {                                                                                                               \
         if (!(cond)) {                                                                                                 \
-            throw ::dtt::Failure(::dtt::format(__VA_ARGS__));                                                          \
+            throw ::dtt::Failure(error, ::dtt::format(__VA_ARGS__));                                                   \
         }                                                                                                              \
     } while (0)
+
+/** A check of the library's own work: it only fails on a bug. */
+#define DTT_CHECK(cond, ...) DTT_REQUIRE(::dtt::Error::Internal, cond, __VA_ARGS__)
+
+/** A check of what the checkpoint holds. */
+#define DTT_CHECK_MODEL(cond, ...) DTT_REQUIRE(::dtt::Error::InvalidCheckpoint, cond, __VA_ARGS__)
 
 } // namespace dtt

@@ -1,6 +1,7 @@
 # API
 
-Everything is in `cpp/include/dettato/dettato.hpp` (it includes `dettato/log.hpp`, the log callback), namespace `dtt`.
+Everything is in `cpp/include/dettato/dettato.hpp` (it includes `dettato/error.hpp`, the error codes, and
+`dettato/log.hpp`, the log callback), namespace `dtt`.
 The shape follows muscriptor.cpp's `msl::Transcriber`: a static `load()` returning `std::expected`, a blocking
 `transcribe()`, options structs with `should_cancel` and `on_progress` callbacks, a device list, and a log callback.
 
@@ -34,9 +35,9 @@ last. Each `Device` has a `name`, a `backend` (`"Metal"`, `"Vulkan"` or `"CPU"`)
 Windows, a build with the Vulkan backend on a machine without a Vulkan loader (`vulkan-1.dll`) lists the CPU alone.
 
 `LoadOptions::device` is an index into that list. Left empty, `load()` picks the first discrete GPU, else the first
-integrated one, else the CPU; when that GPU cannot run one of the networks (or cannot start), it loads on the CPU instead
-and `error_detail` says why. A device chosen by index is never swapped: it loads there or fails with
-`DeviceUnavailable`. `LoadOptions::n_threads` sets the CPU backend's threads and the host
+integrated one, else the CPU; when that GPU cannot run one of the networks, cannot start or has no room for the weights,
+it loads on the CPU instead and `error_detail` says why. A device chosen by index is never swapped: it loads there or
+fails. `LoadOptions::n_threads` sets the CPU backend's threads and the host
 code's. 0 = one per physical performance core the process may use (not efficiency cores or hyper-thread siblings, and
 within a container's CPU quota): ggml's threads wait for each other at every graph node, so a slow or shared core holds
 all of them back, and a plugin's host needs cores of its own.
@@ -49,10 +50,15 @@ Errors:
 | `Error` | when |
 |---|---|
 | `FileNotFound` | no file at `path` |
-| `InvalidCheckpoint` | not a GGUF, or not a dettato one, or a tensor is missing |
+| `InvalidCheckpoint` | not a GGUF, or not a dettato one, or a tensor is missing or cut short |
 | `UnsupportedCheckpointVersion` | a dettato GGUF of another format version (this library reads version 1) |
 | `DeviceUnavailable` | the device index is out of range, the backend cannot start, or it cannot run one of the networks' operations |
+| `OutOfMemory` | no room for the weights or a network's compute buffer, on the device or the host |
 | `Cancelled` | `should_cancel` returned true |
+| `Internal` | anything else |
+
+`load()` and `transcribe()` do not throw: whatever is thrown inside them comes back as one of these, also by a worker
+thread or by a callback (`should_cancel` aside, which must not throw: ggml calls it from inside a graph on the CPU).
 
 `LoadOptions::error_detail`, when set, receives the reason for a failure (for instance the ggml operation a device cannot
 run), for logs.
@@ -94,8 +100,9 @@ signal gives an empty transcription, not an error. It returns a `Transcription`:
   transcriber), `Repairing`, `Grouping` and `Drums`; `overall` weights them by their typical share of the time on a GPU
   and never goes backwards.
 
-Errors: `InvalidArgument` for a sample rate below 16 kHz (or not finite), `Cancelled`, `Internal` for anything else (with
-the reason in `lastErrorMessage()`, also set for `InvalidArgument`).
+Errors: `InvalidArgument` for a sample rate below 16 kHz (or not finite), `Cancelled`, `OutOfMemory`, `Internal` for
+anything else; `lastErrorMessage()` has the reason. The pipeline can be used again after any of them. After an
+`OutOfMemory` on a GPU, a pipeline loaded on the CPU may still have the room.
 
 ## Threads and memory
 

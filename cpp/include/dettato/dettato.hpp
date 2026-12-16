@@ -20,22 +20,11 @@
 #include <string>
 #include <vector>
 
+#include "dettato/error.hpp"
 #include "dettato/log.hpp"
 
 namespace dtt
 {
-
-enum class Error {
-    FileNotFound,
-    InvalidCheckpoint,
-    UnsupportedCheckpointVersion,
-    DeviceUnavailable, // the requested device cannot be created or cannot run one of the networks
-    Cancelled,
-    InvalidArgument,
-    Internal,
-};
-
-const char* describe(Error e);
 
 /** A device the networks can run on. */
 struct Device {
@@ -51,7 +40,7 @@ std::vector<Device> availableDevices();
 struct LoadOptions {
     /**
      * Index into availableDevices(); empty = Auto: the first discrete GPU, else integrated, else the CPU, and the CPU
-     * when that GPU cannot run the networks (error_detail then says why).
+     * when that GPU cannot run the networks or has no room for them (error_detail then says why).
      */
     std::optional<size_t> device;
 
@@ -90,7 +79,8 @@ struct TranscribeOptions {
 
     /**
      * Returning true makes transcribe() return Error::Cancelled. Polled before every network call, and on the CPU
-     * inside them too, so it should be cheap. It can be called from a second thread, never from two at once.
+     * inside them too, so it should be cheap, and it must not throw. It can be called from a second thread, never from
+     * two at once.
      */
     std::function<bool()> should_cancel;
     std::function<void(const Progress&)> on_progress;
@@ -125,13 +115,13 @@ struct Transcription {
 class Pipeline
 {
 public:
-    /** Loads all four networks from one dettato GGUF onto the chosen device. */
+    /** Loads all four networks from one dettato GGUF onto the chosen device. Does not throw. */
     static std::expected<Pipeline, Error> load(const std::filesystem::path& path, LoadOptions options = {});
 
     /**
      * Transcribes a whole recording: mono float32 at its own sample rate (any rate >= 16 kHz; it is resampled
      * internally). Samples that are not finite are read as silence. Blocking: seconds to minutes. One call at a time
-     * per Pipeline.
+     * per Pipeline. Does not throw.
      */
     std::expected<Transcription, Error>
         transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& options = {});

@@ -106,7 +106,7 @@ public:
         /** Run only the windows i of layout(n, hop_frac) with (*only)[i] != 0 (the others contribute nothing). */
         const std::vector<char>* only = nullptr;
 
-        /** progress(fraction) returning false cancels (run() then throws Cancelled). */
+        /** progress(fraction) returning false cancels (run() then throws Error::Cancelled). */
         std::function<bool(float)> progress;
     };
 

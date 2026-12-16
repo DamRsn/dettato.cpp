@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <thread>
+#include <map>
+#include <mutex>
 
 #include <ggml-cpu.h>
-#include <ggml.h>
 
 #include "common.hpp"
 #include "log.hpp"
@@ -23,14 +23,11 @@
 namespace dtt
 {
 
-namespace
+bool Backend::isGpu(ggml_backend_dev_t dev)
 {
-    bool isGpu(ggml_backend_dev_t dev)
-    {
-        const auto t = ggml_backend_dev_type(dev);
-        return t == GGML_BACKEND_DEVICE_TYPE_GPU || t == GGML_BACKEND_DEVICE_TYPE_IGPU;
-    }
-} // namespace
+    const auto t = ggml_backend_dev_type(dev);
+    return t == GGML_BACKEND_DEVICE_TYPE_GPU || t == GGML_BACKEND_DEVICE_TYPE_IGPU;
+}
 
 size_t Backend::deviceCount()
 {
@@ -66,6 +63,38 @@ size_t Backend::deviceCount()
     return count;
 }
 
+namespace
+{
+    /**
+     * A driver that refuses to start a device throws (Vulkan) or gives nothing (Metal). ggml-vulkan keeps the device it
+     * could not start and would use it half-built the next time, so a refusal is remembered and the device not tried
+     * again in this process.
+     */
+    ggml_backend_ptr startGpu(ggml_backend_dev_t dev)
+    {
+        static std::mutex mutex;
+        static std::map<ggml_backend_dev_t, std::string> refused;
+        const std::lock_guard<std::mutex> lock(mutex);
+
+        if (!refused.contains(dev)) {
+            std::string reason = "no reason given";
+
+            try {
+                if (ggml_backend_ptr backend {ggml_backend_dev_init(dev, nullptr)}) {
+                    return backend;
+                }
+            } catch (const std::exception& e) {
+                reason = e.what();
+            }
+
+            refused.emplace(dev, reason);
+        }
+
+        throw Failure(Error::DeviceUnavailable,
+                      format("could not start %s: %s", ggml_backend_dev_description(dev), refused.at(dev).c_str()));
+    }
+} // namespace
+
 Backend::Backend(const std::string& device, int n_threads)
 {
     installLogHook(); // for a caller that names the CPU, which does not list the devices
@@ -78,7 +107,7 @@ Backend::Backend(const std::string& device, int n_threads)
 
     if (is_index) {
         const size_t i = std::stoul(device);
-        DTT_CHECK(i < deviceCount(), "device index %zu out of range (%zu devices)", i, deviceCount());
+        DTT_REQUIRE(Error::DeviceUnavailable, i < deviceCount(), "no device %zu (%zu devices)", i, deviceCount());
         dev = ggml_backend_dev_get(i);
     } else if (device == "gpu" || device == "auto") {
         // Discrete before integrated.
@@ -90,22 +119,24 @@ Backend::Backend(const std::string& device, int n_threads)
             }
         }
 
-        DTT_CHECK(dev != nullptr || device == "auto", "no GPU device");
+        DTT_REQUIRE(Error::DeviceUnavailable, dev != nullptr || device == "auto", "no GPU device");
     } else {
-        DTT_CHECK(device == "cpu", "unknown device '%s' (cpu, gpu, auto or an index)", device.c_str());
+        DTT_REQUIRE(Error::DeviceUnavailable,
+                    device == "cpu",
+                    "unknown device '%s' (cpu, gpu, auto or an index)",
+                    device.c_str());
     }
 
     if (dev != nullptr && isGpu(dev)) {
-        mBackend = ggml_backend_dev_init(dev, nullptr);
-        DTT_CHECK(mBackend != nullptr, "could not initialise %s", ggml_backend_dev_description(dev));
+        mBackend = startGpu(dev);
         mIsCpu = false;
         mName = std::string(ggml_backend_dev_name(dev)) + " (" + ggml_backend_dev_description(dev) + ")";
     } else {
-        mBackend = ggml_backend_cpu_init();
-        DTT_CHECK(mBackend != nullptr, "could not initialise the CPU backend");
-        ggml_backend_cpu_set_n_threads(mBackend, mThreads);
+        mBackend.reset(ggml_backend_cpu_init());
+        DTT_REQUIRE(Error::OutOfMemory, mBackend != nullptr, "could not initialise the CPU backend");
+        ggml_backend_cpu_set_n_threads(mBackend.get(), mThreads);
         ggml_backend_cpu_set_abort_callback(
-            mBackend,
+            mBackend.get(),
             [](void* self) {
                 const auto& f = static_cast<Backend*>(self)->mCancel;
                 return f && f();
@@ -116,23 +147,20 @@ Backend::Backend(const std::string& device, int n_threads)
     }
 }
 
-Backend::~Backend()
-{
-    if (mBackend != nullptr) {
-        ggml_backend_free(mBackend);
-    }
-}
-
 void Backend::compute(ggml_cgraph* graph) const
 {
     throwIfCancelled();
-    const ggml_status st = ggml_backend_graph_compute(mBackend, graph);
+    const ggml_status st = ggml_backend_graph_compute(mBackend.get(), graph);
 
-    if (st == GGML_STATUS_ABORTED) {
-        throw Cancelled();
-    }
-
+    DTT_REQUIRE(Error::Cancelled, st != GGML_STATUS_ABORTED, "cancelled");
+    DTT_REQUIRE(Error::OutOfMemory, st != GGML_STATUS_ALLOC_FAILED, "%s ran out of memory in a graph", mName.c_str());
     DTT_CHECK(st == GGML_STATUS_SUCCESS, "graph compute failed (status %d)", static_cast<int>(st));
+}
+
+void Backend::requireSupported(ggml_cgraph* graph, const char* what) const
+{
+    const std::string bad = firstUnsupportedOp(graph);
+    DTT_REQUIRE(Error::DeviceUnavailable, bad.empty(), "%s cannot run %s: %s", mName.c_str(), what, bad.c_str());
 }
 
 std::string Backend::firstUnsupportedOp(ggml_cgraph* graph) const
@@ -140,7 +168,7 @@ std::string Backend::firstUnsupportedOp(ggml_cgraph* graph) const
     for (int i = 0; i < ggml_graph_n_nodes(graph); i++) {
         ggml_tensor* t = ggml_graph_node(graph, i);
 
-        if (!ggml_backend_supports_op(mBackend, t)) {
+        if (!ggml_backend_supports_op(mBackend.get(), t)) {
             // the op, then each tensor's type and shape (ne, fastest first), marked when it is not contiguous
             auto desc = [](const ggml_tensor* x) {
                 return format("%s [%lld, %lld, %lld, %lld]%s",
@@ -169,11 +197,10 @@ bool Backend::matmulBroadcastsDim3() const
 {
     if (mBcast3 < 0) {
         ggml_init_params p {4 * ggml_tensor_overhead(), nullptr, true};
-        ggml_context* ctx = ggml_init(p);
-        ggml_tensor* a = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 8, 8, 2, 1);
-        ggml_tensor* b = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 8, 16, 2, 4);
-        mBcast3 = ggml_backend_supports_op(mBackend, ggml_mul_mat(ctx, a, b)) ? 1 : 0;
-        ggml_free(ctx);
+        const ggml_context_ptr ctx(ggml_init(p));
+        ggml_tensor* a = ggml_new_tensor_4d(ctx.get(), GGML_TYPE_F32, 8, 8, 2, 1);
+        ggml_tensor* b = ggml_new_tensor_4d(ctx.get(), GGML_TYPE_F32, 8, 16, 2, 4);
+        mBcast3 = ggml_backend_supports_op(mBackend.get(), ggml_mul_mat(ctx.get(), a, b)) ? 1 : 0;
     }
 
     return mBcast3 == 1;

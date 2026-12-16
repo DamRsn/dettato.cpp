@@ -328,19 +328,20 @@ Grouper::Grouper(const ModelFile& mf, const Backend& be)
     }
 
     const int K = static_cast<int>(mf.u32("gr.n_inst"));
-    DTT_CHECK(static_cast<int>(mNames.size()) == K && static_cast<int>(mPrograms.size()) == K && mNet->nInst() == K,
-              "instrument table: %zu names, %zu programs, %d in the metadata, %d logits",
-              mNames.size(),
-              mPrograms.size(),
-              K,
-              mNet->nInst());
+    DTT_CHECK_MODEL(static_cast<int>(mNames.size()) == K && static_cast<int>(mPrograms.size()) == K
+                        && mNet->nInst() == K,
+                    "instrument table: %zu names, %zu programs, %d in the metadata, %d logits",
+                    mNames.size(),
+                    mPrograms.size(),
+                    K,
+                    mNet->nInst());
     const auto cr = mf.hostF32("gr.credit");
-    DTT_CHECK(
+    DTT_CHECK_MODEL(
         cr.size() == static_cast<size_t>(K) * K, "CREDIT matrix has %zu values, expected %d x %d", cr.size(), K, K);
     mCredit.assign(cr.begin(), cr.end());
 
     for (int i = 0; i < K; i++) {
-        DTT_CHECK(mCredit[static_cast<size_t>(i) * K + i] == 1.0, "CREDIT diagonal");
+        DTT_CHECK_MODEL(mCredit[static_cast<size_t>(i) * K + i] == 1.0, "CREDIT diagonal");
     }
 
     const int nth = static_cast<int>(mf.u32("gr.th_layers"));
@@ -356,7 +357,7 @@ Grouper::Grouper(const ModelFile& mf, const Backend& be)
         mTh.push_back(std::move(l));
     }
 
-    DTT_CHECK(mTh.front().in == mNet->d() + 6 && mTh.back().out == K, "track head shape");
+    DTT_CHECK_MODEL(mTh.front().in == mNet->d() + 6 && mTh.back().out == K, "track head shape");
     mDec.tau = std::stod(mf.str("gr.dec.tau"));
     mDec.tau2 = std::stod(mf.str("gr.dec.tau2"));
     mDec.lam = std::stod(mf.str("gr.dec.lam"));
@@ -371,8 +372,8 @@ Grouper::Grouper(const ModelFile& mf, const Backend& be)
     mWindowHop = mf.f32("gr.window_hop");
     mMaxNotes = static_cast<int>(mf.u32("gr.max_notes"));
     const auto taps = mf.i32s("gr.s15_taps");
-    DTT_CHECK(taps.size() == 3 && taps[0] == 0 && taps[1] == 1 && taps[2] == 2,
-              "s15 taps other than (0, 1, 2) are not ported");
+    DTT_CHECK_MODEL(taps.size() == 3 && taps[0] == 0 && taps[1] == 1 && taps[2] == 2,
+                    "s15 taps other than (0, 1, 2) are not ported");
 
     // windows per network call: any batch gives the same per-note outputs; 4 bounds the GPU compute buffer
     mBatch = 4;
@@ -1244,7 +1245,7 @@ GroupPredictions
         }
 
         if (progress && !progress(static_cast<float>(bi + nb) / static_cast<float>(jobs.size()))) {
-            throw Cancelled();
+            throw Failure(Error::Cancelled, "cancelled");
         }
     }
 

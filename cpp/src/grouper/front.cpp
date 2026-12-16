@@ -72,14 +72,14 @@ GroupFront::GroupFront(const ModelFile& mf)
     mShiftLo = static_cast<int>(mf.u32("gr.shift_lo"));
     mH = static_cast<int>(mf.u32("gr.hd"));
     mSus = static_cast<int>(mf.u32("gr.hd_sus"));
-    DTT_CHECK(mSus == 4, "HDemix with %d sustain points is not ported (the model uses 4)", mSus);
+    DTT_CHECK_MODEL(mSus == 4, "HDemix with %d sustain points is not ported (the model uses 4)", mSus);
 
     for (int h = 1; h <= mH; h++) {
         mHdShift.push_back(static_cast<int>(std::nearbyint(36.0 * std::log2(static_cast<double>(h)))));
     }
 
     mPi = mf.hostF32("gr.hd.pi");
-    DTT_CHECK(static_cast<int>(mPi.size()) == mH, "gr.hd.pi has %zu values, expected %d", mPi.size(), mH);
+    DTT_CHECK_MODEL(static_cast<int>(mPi.size()) == mH, "gr.hd.pi has %zu values, expected %d", mPi.size(), mH);
 
     // the kernel s (1 - s)^j in float64 from the decimal constant (the metadata holds it as float32)
     mS = std::stod(format("%.7g", static_cast<double>(mf.f32("gr.pcen.s"))));
@@ -88,7 +88,7 @@ GroupFront::GroupFront(const ModelFile& mf)
     mR = mf.f32("gr.pcen.r");
     mEps = mf.f32("gr.pcen.eps");
     mK = static_cast<int>(mf.u32("gr.pcen.K"));
-    DTT_CHECK(mR == 0.5, "PCEN with r != 0.5 is not ported");
+    DTT_CHECK_MODEL(mR == 0.5, "PCEN with r != 0.5 is not ported");
 }
 
 int GroupFront::hdFeatures() const

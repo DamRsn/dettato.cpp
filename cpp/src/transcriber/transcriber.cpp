@@ -279,7 +279,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
             cons = std::async(std::launch::async, consume, k);
 
             if (progress && !progress(static_cast<float>(std::min(first(k) + B, nwin)) / static_cast<float>(nwin))) {
-                throw Cancelled();
+                throw Failure(Error::Cancelled, "cancelled");
             }
         }
 

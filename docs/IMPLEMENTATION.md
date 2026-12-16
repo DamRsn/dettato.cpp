@@ -2,7 +2,7 @@
 
 How the networks are mapped onto ggml v1.0.0, for anyone changing a graph. The code is in `cpp/src/<stage>/`; shared
 pieces are `backend.hpp` (device and thread setup), `model_file.hpp` (the GGUF), `graph.hpp` (`StaticGraph`, `linear`,
-`readTensor`), `dsp/` (STFT, resampler) and `io/` (WAV, MIDI).
+`readTensor`), `common.hpp` (`Failure`, the checks that throw it) and `dsp/` (STFT, resampler).
 
 ## Layout
 
@@ -83,6 +83,10 @@ both libraries on one ggml. Two differences matter:
 
 ## Lessons
 
+- The library's internals throw `Failure`, which carries the `Error` the caller gets: `DTT_CHECK` for what only a bug
+  breaks (`Internal`), `DTT_CHECK_MODEL` for what the checkpoint holds (`InvalidCheckpoint`), `DTT_REQUIRE` for the
+  rest. ggml's objects are owned by the smart pointers of `ggml-cpp.h`, so a load that fails half way on a GPU has
+  given its memory back when the CPU is tried.
 - A failed `GGML_ASSERT` tries to attach a debugger and hides the message: set `GGML_NO_BACKTRACE=1`.
 - Graph inputs must be set before every compute: the allocator may reuse their memory once the graph has consumed them.
 - Views count as graph nodes: give `StaticGraph` headroom.

@@ -64,10 +64,10 @@ namespace
         s.n_fft = n_fft;
         s.hop = hop;
         s.window = mf.hostF32(p + ".win." + std::to_string(n_fft));
-        DTT_CHECK(static_cast<int>(s.window.size()) == n_fft, "window %d has %zu taps", n_fft, s.window.size());
+        DTT_CHECK_MODEL(static_cast<int>(s.window.size()) == n_fft, "window %d has %zu taps", n_fft, s.window.size());
         const auto dense = mf.hostF32(p + ".fb." + fb);
         const int nb = n_fft / 2 + 1;
-        DTT_CHECK(dense.size() % nb == 0, "filterbank %s does not have %d bins", fb.c_str(), nb);
+        DTT_CHECK_MODEL(dense.size() % nb == 0, "filterbank %s does not have %d bins", fb.c_str(), nb);
         s.bands = static_cast<int>(dense.size() / nb);
 
         for (int r = 0; r < s.bands; r++) {

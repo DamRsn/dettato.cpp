@@ -124,16 +124,16 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
     mUsed = static_cast<int>(mf.u32(p + ".rope_used"));
     mMaxWin = static_cast<int>(mf.u32(p + ".max_win"));
 
-    DTT_CHECK(mNEv == N_EV, "evidence width %d != %d", mNEv, N_EV);
-    DTT_CHECK(static_cast<int>(mf.u32(p + ".n_don")) == N_DON && static_cast<int>(mf.u32(p + ".n_dr")) == N_DR
-                  && static_cast<int>(mf.u32(p + ".n_ins_p")) == N_INS_P
-                  && static_cast<int>(mf.u32(p + ".n_ins_t")) == N_INS_T
-                  && static_cast<int>(mf.u32(p + ".n_dur")) == N_DUR
-                  && static_cast<int>(mf.u32(p + ".n_slot")) == N_SLOT,
-              "the repairer's output layout differs from this build");
+    DTT_CHECK_MODEL(mNEv == N_EV, "evidence width %d != %d", mNEv, N_EV);
+    DTT_CHECK_MODEL(static_cast<int>(mf.u32(p + ".n_don")) == N_DON && static_cast<int>(mf.u32(p + ".n_dr")) == N_DR
+                        && static_cast<int>(mf.u32(p + ".n_ins_p")) == N_INS_P
+                        && static_cast<int>(mf.u32(p + ".n_ins_t")) == N_INS_T
+                        && static_cast<int>(mf.u32(p + ".n_dur")) == N_DUR
+                        && static_cast<int>(mf.u32(p + ".n_slot")) == N_SLOT,
+                    "the repairer's output layout differs from this build");
 
     mRopeW = mf.hostF32(p + ".rope_w");
-    DTT_CHECK(static_cast<int>(mRopeW.size()) * 2 == mUsed && mRopeW.size() == 14, "rope table");
+    DTT_CHECK_MODEL(static_cast<int>(mRopeW.size()) * 2 == mUsed && mRopeW.size() == 14, "rope table");
 
     mFourOn = mf.hostF32(p + ".four_on");
     mFourLd = mf.hostF32(p + ".four_ld");
@@ -141,7 +141,8 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
     mDurCent = mf.hostF32(p + ".dur_cent");
     mDurW = mf.hostF32(p + ".dur_W");
     mDrExp = mf.hostF32(p + ".dr_exp");
-    DTT_CHECK(mDurCent.size() == N_DUR && mDurW.size() == N_DUR * N_DUR && mDrExp.size() == N_DR, "candidate tables");
+    DTT_CHECK_MODEL(mDurCent.size() == N_DUR && mDurW.size() == N_DUR * N_DUR && mDrExp.size() == N_DR,
+                    "candidate tables");
 
     mEmbInst = mf.hostF32(p + ".emb.inst");
     mEmbPitch = mf.hostF32(p + ".emb.pitch");
@@ -165,7 +166,7 @@ RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk
 
     w.head_w = mf.tensor(p + ".head.w");
     w.head_b = mf.tensor(p + ".head.b");
-    DTT_CHECK(w.head_b->ne[0] == N_OUT, "head width %lld", static_cast<long long>(w.head_b->ne[0]));
+    DTT_CHECK_MODEL(w.head_b->ne[0] == N_OUT, "head width %lld", static_cast<long long>(w.head_b->ne[0]));
 }
 
 RepairerNet::~RepairerNet() = default;

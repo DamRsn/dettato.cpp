@@ -93,7 +93,7 @@ public:
 
     /**
      * Grouper.predict over a song: audio y (16 kHz) and its features. progress(fraction) after each batch of windows;
-     * returning false cancels (throws Cancelled), as in Transcriber::run.
+     * returning false cancels (throws Error::Cancelled), as in Transcriber::run.
      */
     GroupPredictions predict(const float* y,
                              size_t n,

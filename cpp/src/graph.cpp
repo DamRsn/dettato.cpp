@@ -14,26 +14,15 @@ StaticGraph::StaticGraph(const Backend& be, int max_nodes)
                                + ggml_graph_overhead_custom(max_nodes, false),
                            nullptr,
                            true};
-    mCtx = ggml_init(ip);
-    DTT_CHECK(mCtx != nullptr, "ggml_init failed");
-    mGraph = ggml_new_graph_custom(mCtx, max_nodes, false);
-}
-
-StaticGraph::~StaticGraph()
-{
-    if (mAlloc != nullptr) {
-        ggml_gallocr_free(mAlloc);
-    }
-
-    if (mCtx != nullptr) {
-        ggml_free(mCtx);
-    }
+    mCtx.reset(ggml_init(ip));
+    DTT_REQUIRE(Error::OutOfMemory, mCtx != nullptr, "ggml_init failed");
+    mGraph = ggml_new_graph_custom(mCtx.get(), max_nodes, false);
 }
 
 ggml_tensor* StaticGraph::input(ggml_type type, std::vector<int64_t> ne, const char* name)
 {
     DTT_CHECK(!ne.empty() && ne.size() <= 4, "input needs 1-4 dims");
-    ggml_tensor* t = ggml_new_tensor(mCtx, type, static_cast<int>(ne.size()), ne.data());
+    ggml_tensor* t = ggml_new_tensor(mCtx.get(), type, static_cast<int>(ne.size()), ne.data());
 
     if (name != nullptr) {
         ggml_set_name(t, name);
@@ -60,10 +49,13 @@ void StaticGraph::expand(ggml_tensor* t)
 
 void StaticGraph::finalize(const char* what)
 {
-    const std::string bad = mBe.firstUnsupportedOp(mGraph);
-    DTT_CHECK(bad.empty(), "%s cannot run %s: %s", mBe.name().c_str(), what, bad.c_str());
-    mAlloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get()));
-    DTT_CHECK(ggml_gallocr_alloc_graph(mAlloc, mGraph), "cannot allocate the compute buffer of %s", what);
+    mBe.requireSupported(mGraph, what);
+    mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get())));
+    DTT_REQUIRE(Error::OutOfMemory,
+                ggml_gallocr_alloc_graph(mAlloc.get(), mGraph),
+                "cannot allocate the compute buffer of %s on %s",
+                what,
+                mBe.name().c_str());
 }
 
 void StaticGraph::compute() const

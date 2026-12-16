@@ -81,11 +81,11 @@ NoteNet::NoteNet(const ModelFile& mf, const Backend& be)
     mHdIn = static_cast<int>(mf.tensor("gr.hd.enc.0.w")->ne[0]);
     mProfIn = static_cast<int>(mf.tensor("gr.prof.0.w")->ne[0]);
 
-    DTT_CHECK(mProfIn == 4 * mInCh, "Prof input %d != 4 x %d channels", mProfIn, mInCh);
-    DTT_CHECK(mf.tensor("gr.heads.w")->ne[1] == mK + mE + 1, "head rows != instruments + emb + 1");
-    DTT_CHECK(static_cast<int>(mFreqs.size()) * 2 == mD / mHeads, "rotary table size");
-    DTT_CHECK(static_cast<int>(mDil.size()) == mLaneDepth, "lane dilations");
-    DTT_CHECK(mf.tensor("gr.blk.0.qkv.w")->ne[1] == 5 * mD, "qkv rows: q, k, v, rot q, rot k expected");
+    DTT_CHECK_MODEL(mProfIn == 4 * mInCh, "Prof input %d != 4 x %d channels", mProfIn, mInCh);
+    DTT_CHECK_MODEL(mf.tensor("gr.heads.w")->ne[1] == mK + mE + 1, "head rows != instruments + emb + 1");
+    DTT_CHECK_MODEL(static_cast<int>(mFreqs.size()) * 2 == mD / mHeads, "rotary table size");
+    DTT_CHECK_MODEL(static_cast<int>(mDil.size()) == mLaneDepth, "lane dilations");
+    DTT_CHECK_MODEL(mf.tensor("gr.blk.0.qkv.w")->ne[1] == 5 * mD, "qkv rows: q, k, v, rot q, rot k expected");
 }
 
 NoteNet::~NoteNet() = default;

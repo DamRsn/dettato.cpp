@@ -5,10 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <ggml-backend.h>
-#include <ggml.h>
-
-struct gguf_context;
+#include <ggml-cpp.h>
 
 namespace dtt
 {
@@ -21,9 +18,6 @@ class ModelFile
 {
 public:
     ModelFile(const std::string& path, ggml_backend_t backend);
-    ~ModelFile();
-    ModelFile(const ModelFile&) = delete;
-    ModelFile& operator=(const ModelFile&) = delete;
 
     /** @return The tensor; throws if the file has no such tensor. */
     ggml_tensor* tensor(const std::string& name) const;
@@ -39,11 +33,12 @@ public:
     std::vector<int32_t> i32s(const std::string& key) const;
 
 private:
-    int64_t keyId(const std::string& key) const;
+    /** @return The index of a key that holds a value of this type; throws if the file has no such key. */
+    int64_t keyId(const std::string& key, gguf_type type) const;
 
-    gguf_context* mGguf = nullptr;
-    ggml_context* mCtx = nullptr;
-    ggml_backend_buffer_t mBuffer = nullptr;
+    gguf_context_ptr mGguf;
+    ggml_context_ptr mCtx;
+    ggml_backend_buffer_ptr mBuffer;
     std::unordered_map<std::string, ggml_tensor*> mTensors;
 };
 

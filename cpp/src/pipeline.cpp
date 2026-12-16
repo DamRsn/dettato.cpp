@@ -26,28 +26,6 @@
 namespace dtt
 {
 
-const char* describe(Error e)
-{
-    switch (e) {
-        case Error::FileNotFound:
-            return "model file not found";
-        case Error::InvalidCheckpoint:
-            return "not a dettato checkpoint";
-        case Error::UnsupportedCheckpointVersion:
-            return "checkpoint is for another version of dettato.cpp";
-        case Error::DeviceUnavailable:
-            return "the compute device cannot be used";
-        case Error::Cancelled:
-            return "cancelled";
-        case Error::InvalidArgument:
-            return "invalid argument";
-        case Error::Internal:
-            return "internal error";
-    }
-
-    return "unknown error";
-}
-
 namespace
 {
     /** "Metal", "Vulkan", ... (ggml names its Metal backend "MTL"). */
@@ -86,39 +64,62 @@ namespace
 
 namespace
 {
-    /** ggml device indices of the GPUs, in availableDevices() order. */
-    std::vector<size_t> gpuIndices()
+    Device describeGpu(ggml_backend_dev_t dev)
     {
-        std::vector<size_t> idx;
+        size_t free = 0, total = 0;
+        ggml_backend_dev_memory(dev, &free, &total);
+        return {ggml_backend_dev_description(dev),
+                backendName(ggml_backend_dev_backend_reg(dev)),
+                ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_IGPU,
+                total};
+    }
 
-        for (size_t i = 0; i < Backend::deviceCount(); i++) {
-            const auto t = ggml_backend_dev_type(ggml_backend_dev_get(i));
+    struct Gpu {
+        size_t index; // in ggml's device list
+        Device device;
+    };
 
-            if (t == GGML_BACKEND_DEVICE_TYPE_GPU || t == GGML_BACKEND_DEVICE_TYPE_IGPU) {
-                idx.push_back(i);
+    /** The GPUs, asked for once. A device whose driver throws at the questions is left out. */
+    const std::vector<Gpu>& gpus()
+    {
+        static const std::vector<Gpu> list = [] {
+            std::vector<Gpu> found;
+
+            for (size_t i = 0; i < Backend::deviceCount(); i++) {
+                ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+
+                if (!Backend::isGpu(dev)) {
+                    continue;
+                }
+
+                try {
+                    found.push_back({i, describeGpu(dev)});
+                } catch (const std::exception& e) {
+                    logMessage(LogLevel::Warn, format("GPU %zu is left out of the device list: %s", i, e.what()));
+                }
             }
-        }
 
-        return idx;
+            return found;
+        }();
+        return list;
+    }
+
+    Device cpuDevice()
+    {
+        return {"CPU", "CPU", false, 0};
     }
 } // namespace
 
 std::vector<Device> availableDevices()
 {
-    std::vector<Device> gpus, out;
+    std::vector<Device> devices;
 
-    for (size_t i: gpuIndices()) {
-        ggml_backend_dev_t d = ggml_backend_dev_get(i);
-        const auto t = ggml_backend_dev_type(d);
-        size_t free = 0, total = 0;
-        ggml_backend_dev_memory(d, &free, &total);
-        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(d);
-        gpus.push_back({ggml_backend_dev_description(d), backendName(reg), t == GGML_BACKEND_DEVICE_TYPE_IGPU, total});
+    for (const Gpu& gpu: gpus()) {
+        devices.push_back(gpu.device);
     }
 
-    out = gpus;
-    out.push_back({"CPU", "CPU", false, 0});
-    return out;
+    devices.push_back(cpuDevice());
+    return devices;
 }
 
 namespace
@@ -136,9 +137,58 @@ namespace
             }
         }
     }
+
+    struct CaughtError {
+        Error error;
+        std::string reason;
+    };
+
+    /** What the exception being handled comes to for the caller. Only for use in a catch block. */
+    CaughtError caughtError()
+    {
+        try {
+            throw;
+        } catch (const Failure& e) {
+            return {e.error, e.what()};
+        } catch (const std::bad_alloc&) {
+            return {Error::OutOfMemory, "the host's memory is exhausted"};
+        } catch (const std::exception& e) {
+            return {Error::Internal, e.what()};
+        } catch (...) {
+            return {Error::Internal, "unknown exception"};
+        }
+    }
+
+    /** The same, logged: for the catch block of an API call. */
+    CaughtError failed(const char* call)
+    {
+        CaughtError caught = caughtError();
+
+        if (caught.error != Error::Cancelled) {
+            logMessage(LogLevel::Error,
+                       format("%s failed (%s): %s", call, describe(caught.error), caught.reason.c_str()));
+        }
+
+        return caught;
+    }
+
+    /**
+     * Whether the CPU may load what a GPU could not: yes, unless the file is at fault or the caller cancelled. A driver
+     * reports some of its failures by throwing exceptions of its own, which come out as Internal.
+     */
+    bool mayLoadOnCpu(Error gpu_error)
+    {
+        return gpu_error == Error::DeviceUnavailable || gpu_error == Error::OutOfMemory || gpu_error == Error::Internal;
+    }
 } // namespace
 
+/** Its members throw; load() and transcribe() turn what they throw into an Error. */
 struct Pipeline::Impl {
+    /** @param device As Backend takes it. */
+    Impl(const std::string& path, const std::string& device, const LoadOptions& options);
+
+    Transcription transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& o);
+
     std::unique_ptr<Backend> be;
 
     // on a GPU the drum model runs alongside the transcriber, on its own backend instance
@@ -187,138 +237,112 @@ const std::string& Pipeline::lastErrorMessage() const
     return mImpl->error;
 }
 
+Pipeline::Impl::Impl(const std::string& path, const std::string& device, const LoadOptions& options)
+{
+    be = std::make_unique<Backend>(device, options.n_threads);
+
+    if (options.on_progress) {
+        options.on_progress(0.0f);
+    }
+
+    mf = std::make_unique<ModelFile>(path, be->get());
+    DTT_REQUIRE(Error::Cancelled, !options.should_cancel || !options.should_cancel(), "cancelled");
+
+    transcriber();
+    rep = std::make_unique<EvidenceRepairer>(*mf, *be);
+    gr = std::make_unique<Grouper>(*mf, *be);
+
+    // A ggml backend runs one graph at a time, so the drums (started in parallel on a GPU) get their own instance on
+    // the same device; the weights live in device buffers both can read. On the CPU they stay in sequence: ggml's CPU
+    // threads slow down sharply when two thread pools share the cores.
+    if (!be->isCpu()) {
+        be_drums = std::make_unique<Backend>(device, options.n_threads);
+    }
+
+    dr = std::make_unique<DrumTranscriber>(*mf, be_drums ? *be_drums : *be);
+    this->device = be->isCpu() ? cpuDevice() : describeGpu(ggml_backend_get_device(be->get()));
+
+    if (options.on_progress) {
+        options.on_progress(1.0f);
+    }
+}
+
 std::expected<Pipeline, Error> Pipeline::load(const std::filesystem::path& path, LoadOptions options)
 {
-    const std::u8string p8 = path.u8string(); // ggml opens files by UTF-8 name (wide on Windows)
-    const std::string path_utf8(p8.begin(), p8.end());
+    std::string reason; // why it failed, or why Auto passed over the GPU
+    std::expected<Pipeline, Error> loaded = std::unexpected(Error::Internal);
 
-    // every failure leaves through here: the reason goes to the caller's error_detail and to the log
-    auto fail = [&](Error e, const std::string& why) -> std::unexpected<Error> {
-        if (options.error_detail) {
-            *options.error_detail = why;
+    try {
+        const std::u8string p8 = path.u8string(); // ggml opens files by UTF-8 name (wide on Windows)
+        const std::string file(p8.begin(), p8.end());
+        std::error_code ec;
+        DTT_REQUIRE(Error::FileNotFound, std::filesystem::is_regular_file(path, ec), "%s", file.c_str());
+
+        std::string device = gpus().empty() ? "cpu" : "gpu";
+
+        if (options.device) {
+            const size_t i = *options.device;
+            DTT_REQUIRE(Error::DeviceUnavailable,
+                        i <= gpus().size(),
+                        "device %zu does not exist (%zu devices)",
+                        i,
+                        gpus().size() + 1);
+            device = i < gpus().size() ? std::to_string(gpus()[i].index) : "cpu";
         }
 
-        if (e != Error::Cancelled) {
-            logMessage(LogLevel::Error,
-                       format("load failed (%s)%s%s", describe(e), why.empty() ? "" : ": ", why.c_str()));
-        }
-
-        return std::unexpected(e);
-    };
-
-    std::error_code ec;
-
-    if (!std::filesystem::is_regular_file(path, ec)) {
-        logMessage(LogLevel::Error, format("load failed (%s): %s", describe(Error::FileNotFound), path_utf8.c_str()));
-        return std::unexpected(Error::FileNotFound);
-    }
-
-    const auto devices = availableDevices();
-    std::string dev = "auto";
-
-    if (options.device) {
-        if (*options.device >= devices.size()) {
-            return fail(Error::DeviceUnavailable,
-                        format("device %zu does not exist (%zu devices)", *options.device, devices.size()));
-        }
-
-        dev = *options.device + 1 == devices.size() ? "cpu" : std::to_string(gpuIndices()[*options.device]);
-    }
-
-    // everything on one device; the error and its reason when it fails
-    std::string why;
-    auto attempt = [&](const std::string& device) -> std::expected<std::unique_ptr<Impl>, Error> {
-        auto impl = std::make_unique<Impl>();
+        std::unique_ptr<Impl> impl;
 
         try {
-            impl->be = std::make_unique<Backend>(device, options.n_threads);
+            impl = std::make_unique<Impl>(file, device, options);
+        } catch (...) {
+            const CaughtError gpu = caughtError();
 
-            if (options.on_progress) {
-                options.on_progress(0.0f);
+            if (options.device || device == "cpu" || !mayLoadOnCpu(gpu.error)) {
+                throw;
             }
 
-            impl->mf = std::make_unique<ModelFile>(path_utf8, impl->be->get());
-
-            if (options.should_cancel && options.should_cancel()) {
-                return std::unexpected(Error::Cancelled);
-            }
-
-            impl->transcriber();
-            impl->rep = std::make_unique<EvidenceRepairer>(*impl->mf, *impl->be);
-            impl->gr = std::make_unique<Grouper>(*impl->mf, *impl->be);
-
-            // A ggml backend runs one graph at a time, so the drums (started in parallel on a GPU) get their own
-            // instance on the same device; the weights live in device buffers both can read. On the CPU they stay in
-            // sequence: ggml's CPU threads slow down sharply when two thread pools share the cores.
-            if (!impl->be->isCpu()) {
-                impl->be_drums = std::make_unique<Backend>(device, options.n_threads);
-            }
-
-            impl->dr = std::make_unique<DrumTranscriber>(*impl->mf, impl->be_drums ? *impl->be_drums : *impl->be);
-
-            if (options.on_progress) {
-                options.on_progress(1.0f);
-            }
-        } catch (const Failure& e) {
-            why = e.what();
-
-            if (why.find("cannot run") != std::string::npos || why.find("initialise") != std::string::npos) {
-                return std::unexpected(Error::DeviceUnavailable);
-            }
-
-            if (why.find("version") != std::string::npos) {
-                return std::unexpected(Error::UnsupportedCheckpointVersion);
-            }
-
-            return std::unexpected(Error::InvalidCheckpoint);
+            reason = "the GPU could not be used, so the CPU runs the networks: " + gpu.reason;
+            logMessage(LogLevel::Warn, reason);
         }
 
-        return impl;
-    };
-
-    auto r = attempt(dev);
-
-    // Auto: a GPU that cannot run the networks (or cannot start) leaves the CPU, which always can
-    if (!r && r.error() == Error::DeviceUnavailable && dev == "auto") {
-        const std::string gpu_why = why;
-        r = attempt("cpu");
-
-        if (r) {
-            why = "the GPU could not be used, so the CPU runs the networks: " + gpu_why;
-            logMessage(LogLevel::Warn, why);
+        if (!impl) {
+            impl = std::make_unique<Impl>(file, "cpu", options);
         }
+
+        loaded = Pipeline(std::move(impl));
+    } catch (...) {
+        CaughtError caught = failed("load");
+        reason = std::move(caught.reason);
+        loaded = std::unexpected(caught.error);
     }
 
-    if (!r) {
-        return fail(r.error(), why);
+    if (options.error_detail != nullptr) {
+        *options.error_detail = std::move(reason);
     }
 
-    if (options.error_detail) {
-        *options.error_detail = why;
-    }
-
-    std::unique_ptr<Impl> impl = std::move(*r);
-    impl->device = Device {"CPU", "CPU", false, 0};
-
-    if (!impl->be->isCpu()) {
-        ggml_backend_dev_t d = ggml_backend_get_device(impl->be->get());
-        size_t free = 0, total = 0;
-        ggml_backend_dev_memory(d, &free, &total);
-        impl->device = Device {ggml_backend_dev_description(d),
-                               backendName(ggml_backend_dev_backend_reg(d)),
-                               ggml_backend_dev_type(d) == GGML_BACKEND_DEVICE_TYPE_IGPU,
-                               total};
-    }
-
-    return Pipeline(std::move(impl));
+    return loaded;
 }
 
 std::expected<Transcription, Error>
-    Pipeline::transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& o)
+    Pipeline::transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& options)
 {
-    Impl& I = *mImpl;
-    I.error.clear();
     const HeapTrim trim_on_return;
+    mImpl->error.clear();
+
+    try {
+        return mImpl->transcribe(mono, sample_rate, options);
+    } catch (...) {
+        CaughtError caught = failed("transcribe");
+        mImpl->error = std::move(caught.reason);
+        return std::unexpected(caught.error);
+    }
+}
+
+Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sample_rate, const TranscribeOptions& o)
+{
+    DTT_REQUIRE(Error::InvalidArgument,
+                std::isfinite(sample_rate) && sample_rate >= 16000.0,
+                "sample rate must be at least 16 kHz");
 
     // A NaN or an infinity (a damaged file) would spread through every transform and leave no notes at all: read
     // such samples as silence.
@@ -357,18 +381,11 @@ std::expected<Transcription, Error>
                 impl.be_drums->setCancel({});
             }
         }
-    } cancel_scope {I};
-    I.be->setCancel(poll_cancel);
+    } cancel_scope {*this};
+    be->setCancel(poll_cancel);
 
-    if (I.be_drums) {
-        I.be_drums->setCancel(poll_cancel);
-    }
-
-    if (sample_rate < 16000.0 || !std::isfinite(sample_rate)) {
-        I.error = "sample rate must be at least 16 kHz";
-        logMessage(LogLevel::Error,
-                   format("transcribe failed (%s): %s", describe(Error::InvalidArgument), I.error.c_str()));
-        return std::unexpected(Error::InvalidArgument);
+    if (be_drums) {
+        be_drums->setCancel(poll_cancel);
     }
 
     auto report = [&](Stage s, float f) {
@@ -412,166 +429,152 @@ std::expected<Transcription, Error>
         }
     };
 
-    try {
-        Transcription out;
-        out.seconds = mono.size() / sample_rate;
-        const std::vector<float> x16 = resample(mono.data(), mono.size(), sample_rate, 16000.0, I.be->threads());
-        lap("resample to 16 kHz");
+    Transcription out;
+    out.seconds = mono.size() / sample_rate;
+    const std::vector<float> x16 = resample(mono.data(), mono.size(), sample_rate, 16000.0, be->threads());
+    lap("resample to 16 kHz");
 
-        // the drums only need the audio: on a GPU they start now, alongside the transcriber
-        struct DrumResult {
-            std::vector<DrumHit> hits;
-            DrumInfo info;
-            double seconds = 0;
-        };
+    struct DrumResult {
+        std::vector<DrumHit> hits;
+        DrumInfo info;
+        double seconds = 0;
+    };
 
-        const bool want_drums = o.drums && sample_rate >= DRUM_MIN_RATE;
-        auto run_drums = [&I, mono, sample_rate] {
-            const auto t0 = std::chrono::steady_clock::now();
-            const Backend& be = I.be_drums ? *I.be_drums : *I.be; // its cancel check: a cancel waits for this thread
-            DrumResult r;
-            be.throwIfCancelled();
-            const std::vector<float> x44 = resample(mono.data(), mono.size(), sample_rate, 44100.0, I.be->threads());
-            be.throwIfCancelled();
-            r.hits = I.dr->transcribe(x44.data(), x44.size(), &r.info);
-            r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            return r;
-        };
+    const bool want_drums = o.drums && sample_rate >= DRUM_MIN_RATE;
+    auto run_drums = [this, mono, sample_rate] {
+        const auto t0 = std::chrono::steady_clock::now();
+        const Backend& backend = be_drums ? *be_drums : *be; // its cancel check: a cancel waits for this thread
+        DrumResult r;
+        backend.throwIfCancelled();
+        const std::vector<float> x44 = resample(mono.data(), mono.size(), sample_rate, 44100.0, backend.threads());
+        backend.throwIfCancelled();
+        r.hits = dr->transcribe(x44.data(), x44.size(), &r.info);
+        r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        return r;
+    };
 
-        std::future<DrumResult> drums_async;
+    std::future<DrumResult> drums_async;
 
-        // the drums start once the transcriber pass is done (alongside the repairer and the grouper, so they do not
-        // slow the transcriber down); on the CPU they run at the end
-        auto start_drums = [&] {
-            if (want_drums && I.be_drums && !drums_async.valid()) {
-                drums_async = std::async(std::launch::async, run_drums);
-            }
-        };
+    // When this call ends early, the future waits for its thread: it then stops at its next network call.
+    struct StopDrums {
+        std::atomic<bool>& cancelled;
+        ~StopDrums() { cancelled.store(true); }
+    } stop_drums {cancelled};
 
-        // 1. the tuning check: a recording clearly off A440 is resampled onto it (pitch and time together); every
-        //    network then reads the retuned audio y, and the output times are mapped back by r
-        if (!report(Stage::Transcribing, 0.0f)) {
-            throw Cancelled();
+    // the drums start once the transcriber pass is done (alongside the repairer and the grouper, so they do not
+    // slow the transcriber down); on the CPU they run at the end
+    auto start_drums = [&] {
+        if (want_drums && be_drums && !drums_async.valid()) {
+            drums_async = std::async(std::launch::async, run_drums);
         }
+    };
 
-        const Grouper::Retune rt = I.gr->retune(x16.data(), x16.size());
-        const std::vector<float>& y = rt.y;
-        lap("tuning check (+ retune)");
+    // 1. the tuning check: a recording clearly off A440 is resampled onto it (pitch and time together); every
+    //    network then reads the retuned audio y, and the output times are mapped back by r
+    DTT_REQUIRE(Error::Cancelled, report(Stage::Transcribing, 0.0f), "cancelled");
 
-        // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
-        //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the average over
-        //    the windows every 4 s, which the grouper's features read.
-        auto ev_sink = I.rep->makeSink();
-        auto gr_sink = I.gr->makeStoreSink();
-        FanOutSink fan({ev_sink.get(), gr_sink.get()});
+    const Grouper::Retune rt = gr->retune(x16.data(), x16.size());
+    const std::vector<float>& y = rt.y;
+    lap("tuning check (+ retune)");
 
-        Maps maps2;
-        Transcriber::RunOptions ro;
-        ro.hop_frac = 0.5;
-        ro.sink = &fan;
-        ro.tap_mask = (1u << TapSink::HIDDEN) | (1u << TapSink::STEM);
-        ro.sub_maps = &maps2;
-        ro.sub_step = 64000;
-        ro.progress = [&](float f) { return report(Stage::Transcribing, f); };
+    // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
+    //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the average over
+    //    the windows every 4 s, which the grouper's features read.
+    auto ev_sink = rep->makeSink();
+    auto gr_sink = gr->makeStoreSink();
+    FanOutSink fan({ev_sink.get(), gr_sink.get()});
 
-        Transcriber& tr = I.transcriber();
-        const Maps maps = tr.run(y.data(), y.size(), ro);
-        lap("transcriber (one pass)");
-        start_drums();
+    Maps maps2;
+    Transcriber::RunOptions ro;
+    ro.hop_frac = 0.5;
+    ro.sink = &fan;
+    ro.tap_mask = (1u << TapSink::HIDDEN) | (1u << TapSink::STEM);
+    ro.sub_maps = &maps2;
+    ro.sub_step = 64000;
+    ro.progress = [&](float f) { return report(Stage::Transcribing, f); };
 
-        // 3. the evidence repairer (notes on y's time axis)
-        const auto tnotes = tr.notes(maps);
+    const Maps maps = transcriber().run(y.data(), y.size(), ro);
+    lap("transcriber (one pass)");
+    start_drums();
 
-        if (!report(Stage::Repairing, 0.0f)) {
-            throw Cancelled();
-        }
+    // 3. the evidence repairer (notes on y's time axis)
+    const auto tnotes = transcriber().notes(maps);
+    DTT_REQUIRE(Error::Cancelled, report(Stage::Repairing, 0.0f), "cancelled");
 
-        RepairInfo ri;
-        const auto repaired = I.rep->repair(maps, tnotes, *ev_sink, &ri);
-        ev_sink.reset();
-        lap("decode + evidence repairer");
-        out.notes_transcribed = ri.transcribed;
-        out.notes_dropped = ri.dropped;
-        out.notes_inserted = ri.inserted;
+    RepairInfo ri;
+    const auto repaired = rep->repair(maps, tnotes, *ev_sink, &ri);
+    ev_sink.reset();
+    lap("decode + evidence repairer");
+    out.notes_transcribed = ri.transcribed;
+    out.notes_dropped = ri.dropped;
+    out.notes_inserted = ri.inserted;
 
-        // 4. the grouper, from the store (it recomputes the few windows the store lacks for some note)
-        if (!report(Stage::Grouping, 0.0f)) {
-            throw Cancelled();
-        }
+    // 4. the grouper, from the store (it recomputes the few windows the store lacks for some note)
+    DTT_REQUIRE(Error::Cancelled, report(Stage::Grouping, 0.0f), "cancelled");
 
-        std::vector<std::array<double, 3>> notes3;
-        notes3.reserve(repaired.size());
+    std::vector<std::array<double, 3>> notes3;
+    notes3.reserve(repaired.size());
 
-        for (const auto& r: repaired) {
-            notes3.push_back({r.onset, std::max(r.offset, r.onset + MIN_END_S), static_cast<double>(r.pitch)});
-        }
-
-        std::vector<GroupTrack> tracks;
-
-        if (!notes3.empty()) {
-            // the grouper's two halves take about the same time: its features (recomputing the windows the store lacks)
-            // and its network + decode
-            const GroupFeatures f =
-                I.gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, tr, [&](float g) {
-                    return report(Stage::Grouping, 0.5f * g);
-                });
-
-            gr_sink.reset();
-            I.tr.reset(); // its last use
-            trimHeap(); // and the buffers of the pass
-            lap("grouper features (store)");
-            const GroupPredictions P =
-                I.gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
-            tracks = I.gr->tracks(f, I.gr->decode(f, P), rt.r);
-            I.gr->release();
-            lap("grouper network + decode");
-        }
-
-        I.tr.reset();
-        out.tuning_cents = rt.delta;
-        appendTracks(out, tracks);
-
-        // 5. drums (already running on a GPU)
-        if (want_drums) {
-            if (!report(Stage::Drums, 0.0f)) {
-                throw Cancelled();
-            }
-
-            const DrumResult dres = drums_async.valid() ? drums_async.get() : run_drums();
-
-            if (timing) {
-                logMessage(LogLevel::Debug,
-                           format("(drums ran %.2f s%s)", dres.seconds, I.be_drums ? ", in parallel" : ""));
-            }
-
-            lap(I.be_drums ? "drums (waiting for)" : "drums");
-            const auto& hits = dres.hits;
-            out.drum_model = dres.info.model;
-
-            if (!hits.empty()) {
-                const int ti = static_cast<int>(out.tracks.size());
-                out.tracks.push_back({"drums", 0, true});
-
-                for (const auto& h: hits) {
-                    const int vel = std::clamp(static_cast<int>(std::lround(h.velocity * 127.0)), 1, 127);
-                    out.notes.push_back({h.onset, h.offset, h.pitch, vel, ti});
-                }
-            }
-        }
-
-        std::stable_sort(out.notes.begin(), out.notes.end(), [](const Note& a, const Note& b) {
-            return std::tie(a.onset, a.track, a.pitch) < std::tie(b.onset, b.track, b.pitch);
-        });
-
-        report(Stage::Drums, 1.0f);
-        return out;
-    } catch (const Cancelled&) {
-        return std::unexpected(Error::Cancelled);
-    } catch (const std::exception& e) {
-        I.error = e.what();
-        logMessage(LogLevel::Error, format("transcribe failed (%s): %s", describe(Error::Internal), e.what()));
-        return std::unexpected(Error::Internal);
+    for (const auto& r: repaired) {
+        notes3.push_back({r.onset, std::max(r.offset, r.onset + MIN_END_S), static_cast<double>(r.pitch)});
     }
+
+    std::vector<GroupTrack> tracks;
+
+    if (!notes3.empty()) {
+        // the grouper's two halves take about the same time: its features (recomputing the windows the store lacks)
+        // and its network + decode
+        const GroupFeatures f =
+            gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, transcriber(), [&](float g) {
+                return report(Stage::Grouping, 0.5f * g);
+            });
+
+        gr_sink.reset();
+        tr.reset(); // its last use
+        trimHeap(); // and the buffers of the pass
+        lap("grouper features (store)");
+        const GroupPredictions P =
+            gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
+        tracks = gr->tracks(f, gr->decode(f, P), rt.r);
+        gr->release();
+        lap("grouper network + decode");
+    }
+
+    tr.reset();
+    out.tuning_cents = rt.delta;
+    appendTracks(out, tracks);
+
+    // 5. drums (already running on a GPU)
+    if (want_drums) {
+        DTT_REQUIRE(Error::Cancelled, report(Stage::Drums, 0.0f), "cancelled");
+
+        const DrumResult dres = drums_async.valid() ? drums_async.get() : run_drums();
+
+        if (timing) {
+            logMessage(LogLevel::Debug, format("(drums ran %.2f s%s)", dres.seconds, be_drums ? ", in parallel" : ""));
+        }
+
+        lap(be_drums ? "drums (waiting for)" : "drums");
+        const auto& hits = dres.hits;
+        out.drum_model = dres.info.model;
+
+        if (!hits.empty()) {
+            const int ti = static_cast<int>(out.tracks.size());
+            out.tracks.push_back({"drums", 0, true});
+
+            for (const auto& h: hits) {
+                const int vel = std::clamp(static_cast<int>(std::lround(h.velocity * 127.0)), 1, 127);
+                out.notes.push_back({h.onset, h.offset, h.pitch, vel, ti});
+            }
+        }
+    }
+
+    std::stable_sort(out.notes.begin(), out.notes.end(), [](const Note& a, const Note& b) {
+        return std::tie(a.onset, a.track, a.pitch) < std::tie(b.onset, b.track, b.pitch);
+    });
+
+    report(Stage::Drums, 1.0f);
+    return out;
 }
 
 } // namespace dtt

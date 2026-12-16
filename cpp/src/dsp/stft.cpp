@@ -15,7 +15,7 @@ PowerStft::PowerStft(int n_fft, int hop, std::vector<float> window)
     , mHop(hop)
     , mWindow(std::move(window))
 {
-    DTT_CHECK(static_cast<int>(mWindow.size()) == n_fft, "window length %zu != n_fft %d", mWindow.size(), n_fft);
+    DTT_CHECK_MODEL(static_cast<int>(mWindow.size()) == n_fft, "window length %zu != n_fft %d", mWindow.size(), n_fft);
 }
 
 void PowerStft::compute(const float* x, size_t n, int n_frames, float* out) const

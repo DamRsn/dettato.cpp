@@ -8,9 +8,7 @@
 #include <string>
 #include <thread>
 
-#include <ggml-alloc.h>
-#include <ggml-backend.h>
-#include <ggml.h>
+#include <ggml-cpp.h>
 
 #include "backend.hpp"
 #include "common.hpp"
@@ -216,7 +214,7 @@ namespace
                 l.pt = tok.at(1) - '0';
                 l.pf = std::stoi(tok.substr(2));
             } else {
-                throw Failure("unknown stem layer " + tok);
+                throw Failure(Error::InvalidCheckpoint, "unknown stem layer " + tok);
             }
 
             n.stem.push_back(l);
@@ -270,12 +268,12 @@ namespace
 
             for (int k = 0; k < tower_sizes[g]; k++) {
                 const auto it = std::find(keys.begin(), keys.end(), tower_keys[off + k]);
-                DTT_CHECK(it != keys.end(), "tower key %d is not a drum key", tower_keys[off + k]);
+                DTT_CHECK_MODEL(it != keys.end(), "tower key %d is not a drum key", tower_keys[off + k]);
                 t.idx.push_back(static_cast<int>(it - keys.begin()));
             }
 
             off += tower_sizes[g];
-            DTT_CHECK(t.head_b.size() == t.idx.size(), "%s: head size", q.c_str());
+            DTT_CHECK_MODEL(t.head_b.size() == t.idx.size(), "%s: head size", q.c_str());
             n.towers.push_back(std::move(t));
         }
     }
@@ -292,13 +290,7 @@ public:
     explicit Exec(const Backend& be)
         : mBe(be)
     {
-        mAlloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(be.get()));
-    }
-
-    ~Exec()
-    {
-        reset();
-        ggml_gallocr_free(mAlloc);
+        resetAllocator();
     }
 
     Exec(const Exec&) = delete;
@@ -328,7 +320,7 @@ public:
     /** An input; data must stay valid until compute(). */
     ggml_tensor* input(std::vector<int64_t> ne, const float* data)
     {
-        ggml_tensor* t = ggml_new_tensor(mCtx, GGML_TYPE_F32, static_cast<int>(ne.size()), ne.data());
+        ggml_tensor* t = ggml_new_tensor(mCtx.get(), GGML_TYPE_F32, static_cast<int>(ne.size()), ne.data());
         ggml_set_input(t);
         mInputs.emplace_back(t, data);
         return t;
@@ -342,16 +334,14 @@ public:
 
     void compute(const char* what)
     {
-        const std::string bad = mBe.firstUnsupportedOp(mGraph);
-        DTT_CHECK(bad.empty(), "%s cannot run %s: %s", mBe.name().c_str(), what, bad.c_str());
+        mBe.requireSupported(mGraph, what);
 
-        if (!ggml_gallocr_alloc_graph(mAlloc, mGraph)) {
+        if (!ggml_gallocr_alloc_graph(mAlloc.get(), mGraph)) {
             // a failed reserve leaves the allocator with no buffer but the failed graph's assignments: a later graph
             // that fits them would be placed in a null buffer. Start over with a fresh allocator.
-            ggml_gallocr_free(mAlloc);
-            mAlloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get()));
-            throw Failure(format(
-                "cannot allocate the compute buffer of %s on %s (out of device memory?)", what, mBe.name().c_str()));
+            resetAllocator();
+            throw Failure(Error::OutOfMemory,
+                          format("cannot allocate the compute buffer of %s on %s", what, mBe.name().c_str()));
         }
 
         for (auto& [t, d]: mInputs) {
@@ -378,7 +368,7 @@ public:
         if (t->type == GGML_TYPE_F32) {
             ggml_backend_tensor_get(t, v.data(), 0, ggml_nbytes(t));
         } else {
-            DTT_CHECK(t->type == GGML_TYPE_F16, "%s: unsupported type", t->name);
+            DTT_CHECK_MODEL(t->type == GGML_TYPE_F16, "%s: unsupported type", t->name);
             std::vector<ggml_fp16_t> h(v.size());
             ggml_backend_tensor_get(t, h.data(), 0, ggml_nbytes(t));
             ggml_fp16_to_fp32_row(h.data(), v.data(), static_cast<int64_t>(v.size()));
@@ -393,27 +383,25 @@ private:
         reset();
         ggml_init_params ip = {
             ggml_tensor_overhead() * MAX_NODES * 4 + ggml_graph_overhead_custom(MAX_NODES, false), nullptr, true};
-        mCtx = ggml_init(ip);
-        DTT_CHECK(mCtx != nullptr, "ggml_init failed");
-        mGraph = ggml_new_graph_custom(mCtx, MAX_NODES, false);
-        return mCtx;
+        mCtx.reset(ggml_init(ip));
+        DTT_REQUIRE(Error::OutOfMemory, mCtx != nullptr, "ggml_init failed");
+        mGraph = ggml_new_graph_custom(mCtx.get(), MAX_NODES, false);
+        return mCtx.get();
     }
 
     void reset()
     {
-        if (mCtx != nullptr) {
-            ggml_free(mCtx);
-        }
-
-        mCtx = nullptr;
+        mCtx.reset();
         mGraph = nullptr;
         mInputs.clear();
     }
 
+    void resetAllocator() { mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get()))); }
+
     const Backend& mBe;
     std::mutex mMutex;
-    ggml_gallocr_t mAlloc = nullptr;
-    ggml_context* mCtx = nullptr;
+    ggml_context_ptr mCtx;
+    ggml_gallocr_ptr mAlloc;
     ggml_cgraph* mGraph = nullptr;
     std::vector<std::pair<ggml_tensor*, const float*>> mInputs;
 };

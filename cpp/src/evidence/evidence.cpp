@@ -23,7 +23,7 @@ EvidenceRepairer::EvidenceRepairer(const ModelFile& mf, const Backend& be)
     mOffTh = mf.f32("tr.th.off_th");
     mKeepTh = mf.f32("ev.keep_th");
     mInsertTh = mf.f32("ev.insert_th");
-    DTT_CHECK(
+    DTT_CHECK_MODEL(
         mf.f32("ev.window_s") == 8.0f, "the repairer's window is %g s, this build assumes 8 s", mf.f32("ev.window_s"));
 }
 

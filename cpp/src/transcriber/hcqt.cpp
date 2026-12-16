@@ -10,7 +10,7 @@ namespace dtt
 
 SparseRows SparseRows::fromDense(const std::vector<float>& dense, int rows, int cols)
 {
-    DTT_CHECK(dense.size() == static_cast<size_t>(rows) * cols, "filterbank size mismatch");
+    DTT_CHECK_MODEL(dense.size() == static_cast<size_t>(rows) * cols, "filterbank size mismatch");
     SparseRows s;
     s.rows = rows;
     s.cols = cols;

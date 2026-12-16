@@ -203,8 +203,9 @@ void candidates(const float* logits,
 
     for (int a = 0; a < ND; a++) {
         for (int j = 0; j < ND; j++) {
-            DTT_CHECK(dur_W[static_cast<size_t>(a) * ND + j] == 0.0f || dur_W[static_cast<size_t>(a) * ND + j] == 1.0f,
-                      "dur_W not 0/1");
+            DTT_CHECK_MODEL(dur_W[static_cast<size_t>(a) * ND + j] == 0.0f
+                                || dur_W[static_cast<size_t>(a) * ND + j] == 1.0f,
+                            "dur_W not 0/1");
 
             if (dur_W[static_cast<size_t>(a) * ND + j] != 0.0f) {
                 wcols[j].push_back(a);
