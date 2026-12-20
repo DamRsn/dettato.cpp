@@ -26,12 +26,13 @@ struct DrumProbs {
 /**
  * The drum networks (dettato/drums/model.py): the drum-kit DrumNet and the orchestral experts, on one ggml backend.
  *
- * Per DrumNet: the stem CNN and the band GRU (20 steps, unrolled) as one graph per input chunk (embed / embed_long, the
- * reference's chunking); the conv block, the GRU block's input projections, the song attention (flash attention) and
- * the heads' projections as graphs over the whole song; the GRU block's and the family towers' recurrences on the host.
- * Per expert, additionally: the cq branch (GroupNorm over the whole song) with the adapter input and the first GRU
- * layer's projections as one graph, the 2-layer GRU's recurrences on the host, the adapter attention + LayerNorm +
- * heads as one graph, the router on the host.
+ * Everything but the recurrences runs in ggml graphs, built for the song at hand; the GRUs run on the host between them
+ * (drums/gru_host.hpp), their input projections being the graphs' outputs.
+ *
+ * Per DrumNet: the stem CNN as one graph per input chunk (embed / embed_long, the reference's chunking), then the band
+ * GRU; over the whole song, the conv block, the GRU block, the song attention (flash attention), the family towers'
+ * GRUs and the heads. Per expert, additionally: the cq branch (GroupNorm over the whole song), the adapter with its
+ * 2-layer GRU and attention, the heads and the router.
  */
 class DrumNets
 {
@@ -61,6 +62,8 @@ public:
 
 private:
     class Exec;
+    struct Trunk;
+    struct ExpertOut;
     DrumProbs run(Exec& ex, const float* feats, int T, bool all_models) const;
 
     /**
@@ -68,32 +71,20 @@ private:
      * and not computed. Their size follows the song, so every run() checks its own again.
      */
     void checkOps() const;
-    std::vector<float> embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b) const;
-    std::vector<float> embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path) const;
 
-    /** trunk + heads: h (N, W), z (N, K), v (N, K). threads: for the recurrences, on the host. */
-    void trunk(Exec& ex,
-               const Net& w,
-               const std::vector<float>& c,
-               int N,
-               int threads,
-               std::vector<float>& h,
-               std::vector<float>& z,
-               std::vector<float>& v) const;
+    /** threads, here and below: for the recurrences, on the host. */
+    std::vector<float>
+        embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b, int threads) const;
+    std::vector<float>
+        embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path, int threads) const;
+
+    /** The trunk and the heads of a DrumNet over the embedded song c (N, W). */
+    Trunk trunk(Exec& ex, const Net& w, const std::vector<float>& c, int N, int threads) const;
     ggml_tensor* cqConv(struct ggml_context* ctx, const Expert& w, int i, struct ggml_tensor* x) const;
     ggml_tensor* cqProj(struct ggml_context* ctx, const Expert& w, struct ggml_tensor* z3) const;
     std::vector<float> cqChunked(Exec& ex, const Expert& w, const float* cqin, int T) const;
 
-    /** One expert: (logits) drum (N, K), timpani (N, KT), velocity (N, K), base (N, K); returns the router logit. */
-    float expert(Exec& ex,
-                 const Expert& w,
-                 const float* feats,
-                 int T,
-                 int threads,
-                 std::vector<float>& base,
-                 std::vector<float>& drum,
-                 std::vector<float>& timp,
-                 std::vector<float>& vel) const;
+    ExpertOut expert(Exec& ex, const Expert& w, const float* feats, int T, int threads) const;
 
     const Backend& mBe;
     int mK = 0, mKT = 0, mW = 0, mNMel = 160, mNCq = 120, mChunk = 8000, mMargin = 200, mKitLongAbove = 9000;

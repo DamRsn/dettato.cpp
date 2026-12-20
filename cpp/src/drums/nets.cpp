@@ -12,6 +12,7 @@
 #include "common.hpp"
 #include "ggml_compat.hpp"
 #include "drums/gru_host.hpp"
+#include "graph.hpp"
 #include "model_file.hpp"
 #include "numeric.hpp"
 #include "parallel.hpp"
@@ -24,13 +25,6 @@ namespace
     constexpr float LN_EPS = 1e-5f; // nn.LayerNorm default
     constexpr float GN_EPS = 1e-5f; // nn.GroupNorm default
     constexpr int MAX_NODES = 4096;
-
-    ggml_tensor* lin(ggml_context* ctx, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x)
-    {
-        ggml_tensor* y = ggml_mul_mat(ctx, w, x);
-        accF32(y);
-        return b != nullptr ? ggml_add(ctx, y, b) : y;
-    }
 
     /** A per-channel vector [C] as [1, 1, C, 1], for channels-first (WHCN) tensors. */
     ggml_tensor* chan(ggml_context* ctx, ggml_tensor* v)
@@ -125,30 +119,39 @@ struct DrumStemLayer {
 
 struct DrumNets::Net {
     std::vector<DrumStemLayer> stem;
-    DrumBandGru bgru; // the band GRU on the host (CPU backend)
-    int m = 0; // band GRU hidden size
-    ggml_tensor *ih_w, *ih_b, *hhf_w, *hhf_bn, *hhr_w, *hhr_bn, *proj_w, *proj_b;
+    ggml_tensor *ih_w, *ih_b; // the band GRU's input projections
+    DrumBandGru bgru;
     ggml_tensor *tb_dw_w, *tb_dw_b, *tb_pw_w, *tb_pw_b;
     ggml_tensor *gru_ih_w, *gru_ih_b, *gru_out_w, *gru_out_b;
     DrumGru gru;
     ggml_tensor *qkv_w, *qkv_b, *o_w, *o_b;
-    ggml_tensor *rest_w, *rest_b, *vel_w, *vel_b, *tw_ih_w, *tw_ih_b;
-    struct Tower {
-        DrumGru gru;
-        std::vector<float> head_w, head_b; // (|g|, 2h + W), (|g|)
-        std::vector<int> idx; // the drum-key lanes it writes
-    };
+    ggml_tensor *vel_w, *vel_b, *tw_ih_w, *tw_ih_b;
+    std::vector<DrumGru> towers; // one per family of drum keys
 
-    std::vector<Tower> towers;
+    // Every key's head as one row over [the towers' outputs | h]: a family's key reads its tower and h, the other keys
+    // (the rest head) h alone. (K, towers * 2 * tower hidden + W) and (K).
+    std::vector<float> heads_w, heads_b;
 };
 
 struct DrumNets::Expert {
     Net base;
     ggml_tensor *c_w[3], *c_b[3], *n_w[3], *n_b[3], *proj_w, *proj_b, *inp_w, *inp_b;
+    std::vector<float> n_w_host[3], n_b_host[3]; // the GroupNorms' affines, for the cq branch in windows
     std::vector<ggml_tensor*> rnn_ih_w, rnn_ih_b;
     std::vector<DrumGru> rnn;
     ggml_tensor *qkv_w, *qkv_b, *ao_w, *ao_b, *ln_w, *ln_b, *delta_w, *delta_b, *timp_w, *timp_b;
-    std::vector<float> g0_w, g0_b, g2_w, g2_b;
+    ggml_tensor *gate0_w, *gate0_b, *gate2_w, *gate2_b; // the router
+};
+
+/** A DrumNet's outputs over a song: h (N, W), the drum logits (N, K), the drum and velocity probabilities (N, K). */
+struct DrumNets::Trunk {
+    std::vector<float> h, z, drum, vel;
+};
+
+/** An expert's probabilities over a song: drum (N, K), timpani (N, KT), velocity (N, K), and the router's. */
+struct DrumNets::ExpertOut {
+    std::vector<float> drum, timp, vel;
+    float router = 0;
 };
 
 namespace
@@ -201,13 +204,6 @@ namespace
 
         n.ih_w = mf.tensor(p + ".bgru.ih.w");
         n.ih_b = mf.tensor(p + ".bgru.ih.b");
-        n.hhf_w = mf.tensor(p + ".bgru.hhf.w");
-        n.hhf_bn = mf.tensor(p + ".bgru.hhf.bn");
-        n.hhr_w = mf.tensor(p + ".bgru.hhr.w");
-        n.hhr_bn = mf.tensor(p + ".bgru.hhr.bn");
-        n.proj_w = mf.tensor(p + ".bgru.proj.w");
-        n.proj_b = mf.tensor(p + ".bgru.proj.b");
-        n.m = static_cast<int>(n.hhf_w->ne[0]);
         n.bgru = DrumBandGru(mf, p);
 
         n.tb_dw_w = mf.tensor(p + ".t0.dw.w");
@@ -226,176 +222,143 @@ namespace
         n.o_w = mf.tensor(p + ".t2.o.w");
         n.o_b = mf.tensor(p + ".t2.o.b");
 
-        n.rest_w = mf.tensor(p + ".rest.w");
-        n.rest_b = mf.tensor(p + ".rest.b");
         n.vel_w = mf.tensor(p + ".vel.w");
         n.vel_b = mf.tensor(p + ".vel.b");
 
         n.tw_ih_w = mf.tensor(p + ".tw.ih.w");
         n.tw_ih_b = mf.tensor(p + ".tw.ih.b");
 
-        size_t off = 0;
+        // the heads as one matrix: the rest head's rows on h, then each family's rows over them
+        const auto rest_w = mf.hostF32(p + ".rest.w"); // (K, W)
+        const int K = static_cast<int>(keys.size()), W = static_cast<int>(rest_w.size() / keys.size());
+        const int nt = static_cast<int>(tower_sizes.size());
+        DTT_CHECK_MODEL(nt > 0, "%s has no family towers", p.c_str());
 
-        for (size_t g = 0; g < tower_sizes.size(); g++) {
-            DrumNets::Net::Tower t;
-            const std::string q = format("%s.tw%zu", p.c_str(), g);
-            t.gru = DrumGru(mf, q);
-            t.head_w = mf.hostF32(q + ".head.w");
-            t.head_b = mf.hostF32(q + ".head.b");
+        for (int g = 0; g < nt; g++) {
+            n.towers.emplace_back(mf, format("%s.tw%d", p.c_str(), g));
+        }
 
-            for (int k = 0; k < tower_sizes[g]; k++) {
-                const auto it = std::find(keys.begin(), keys.end(), tower_keys[off + k]);
-                DTT_CHECK_MODEL(it != keys.end(), "tower key %d is not a drum key", tower_keys[off + k]);
-                t.idx.push_back(static_cast<int>(it - keys.begin()));
+        const int th2 = 2 * n.towers.front().hidden(), in = nt * th2 + W;
+        n.heads_b = mf.hostF32(p + ".rest.b");
+        n.heads_w.assign(static_cast<size_t>(K) * in, 0.0f);
+
+        for (int k = 0; k < K; k++) {
+            std::copy_n(&rest_w[static_cast<size_t>(k) * W], W, &n.heads_w[static_cast<size_t>(k) * in + nt * th2]);
+        }
+
+        size_t first_key = 0;
+
+        for (int g = 0; g < nt; g++) {
+            const std::string q = format("%s.tw%d", p.c_str(), g);
+            const auto head_w = mf.hostF32(q + ".head.w"), head_b = mf.hostF32(q + ".head.b"); // (keys, th2 + W)
+            DTT_CHECK_MODEL(static_cast<int>(head_b.size()) == tower_sizes[g]
+                                && head_w.size() == head_b.size() * static_cast<size_t>(th2 + W),
+                            "%s: head size",
+                            q.c_str());
+
+            for (int j = 0; j < tower_sizes[g]; j++) {
+                const auto it = std::find(keys.begin(), keys.end(), tower_keys[first_key + j]);
+                DTT_CHECK_MODEL(it != keys.end(), "tower key %d is not a drum key", tower_keys[first_key + j]);
+                const float* from = &head_w[static_cast<size_t>(j) * (th2 + W)];
+                float* row = &n.heads_w[static_cast<size_t>(it - keys.begin()) * in];
+                std::fill_n(row, in, 0.0f);
+                std::copy_n(from, th2, row + g * th2);
+                std::copy_n(from + th2, W, row + nt * th2);
+                n.heads_b[static_cast<size_t>(it - keys.begin())] = head_b[j];
             }
 
-            off += tower_sizes[g];
-            DTT_CHECK_MODEL(t.head_b.size() == t.idx.size(), "%s: head size", q.c_str());
-            n.towers.push_back(std::move(t));
+            first_key += tower_sizes[g];
         }
     }
 } // namespace
 
 // ----------------------------------------------------------------------------------------------------------- graphs
 /**
- * Builds and runs one graph at a time on the backend, one compute buffer reused (grown when needed) across the graphs
- * of a call. A Session is the exclusive use of both for one graph (build, compute, read back): threads take turns.
+ * What the drum model's graphs of one call share. They are built for the song at hand, computed once and dropped, one
+ * after another, so they share a compute buffer, which only grows. On a GPU the experts run side by side and take
+ * turns on it.
  */
 class DrumNets::Exec
 {
 public:
     enum class Mode {
         Run,
-        Check, // compute() only checks that the backend has every op, and get() gives zeros
+        Check, // the graphs are checked against the backend's ops and not computed; what is read from them is zero
     };
 
     explicit Exec(const Backend& be, Mode mode = Mode::Run)
         : mBe(be)
         , mMode(mode)
     {
-        resetAllocator();
     }
 
     Exec(const Exec&) = delete;
     Exec& operator=(const Exec&) = delete;
 
-    class Session
+    /** One graph: the exclusive use of the compute buffer, from its first node to its last read. */
+    class Graph
     {
     public:
-        explicit Session(Exec& e)
+        explicit Graph(Exec& e)
             : mE(e)
             , mLock(e.mMutex)
+            , mG(e.mBe, MAX_NODES, &e.mAlloc)
         {
-            mCtx = mE.begin();
         }
 
-        ~Session() { mE.reset(); }
-        Session(const Session&) = delete;
-        Session& operator=(const Session&) = delete;
-        ggml_context* ctx() const { return mCtx; }
+        ggml_context* ctx() const { return mG.ctx(); }
+
+        /** An input; data must stay valid until compute(). */
+        ggml_tensor* input(std::vector<int64_t> ne, const float* data)
+        {
+            ggml_tensor* t = mG.input(GGML_TYPE_F32, std::move(ne));
+            mInputs.emplace_back(t, data);
+            return t;
+        }
+
+        void output(ggml_tensor* t) { mG.output(t); }
+
+        void compute(const char* what)
+        {
+            mG.checkOps(what);
+
+            if (mE.mMode == Mode::Check) {
+                return;
+            }
+
+            mG.allocate(what);
+
+            for (auto& [t, d]: mInputs) {
+                DTT_CHECK(t->buffer != nullptr, "%s: an input is not used by the graph", what);
+                ggml_backend_tensor_set(t, d, 0, ggml_nbytes(t));
+            }
+
+            mG.compute();
+        }
+
+        std::vector<float> get(ggml_tensor* t) const
+        {
+            std::vector<float> v(static_cast<size_t>(ggml_nelements(t)), 0.0f);
+
+            if (mE.mMode == Mode::Run) {
+                readTensor(t, v);
+            }
+
+            return v;
+        }
 
     private:
         Exec& mE;
         std::unique_lock<std::mutex> mLock;
-        ggml_context* mCtx = nullptr;
+        StaticGraph mG;
+        std::vector<std::pair<ggml_tensor*, const float*>> mInputs;
     };
 
-    /** An input; data must stay valid until compute(). */
-    ggml_tensor* input(std::vector<int64_t> ne, const float* data)
-    {
-        ggml_tensor* t = ggml_new_tensor(mCtx.get(), GGML_TYPE_F32, static_cast<int>(ne.size()), ne.data());
-        ggml_set_input(t);
-        mInputs.emplace_back(t, data);
-        return t;
-    }
-
-    void output(ggml_tensor* t)
-    {
-        ggml_set_output(t);
-        ggml_build_forward_expand(mGraph, t);
-    }
-
-    void compute(const char* what)
-    {
-        mBe.requireSupported(mGraph, what);
-
-        if (mMode == Mode::Check) {
-            return;
-        }
-
-        if (!ggml_gallocr_alloc_graph(mAlloc.get(), mGraph)) {
-            // a failed reserve leaves the allocator with no buffer but the failed graph's assignments: a later graph
-            // that fits them would be placed in a null buffer. Start over with a fresh allocator.
-            resetAllocator();
-            throw Failure(Error::OutOfMemory,
-                          format("cannot allocate the compute buffer of %s on %s", what, mBe.name().c_str()));
-        }
-
-        for (auto& [t, d]: mInputs) {
-            DTT_CHECK(t->buffer != nullptr, "%s: an input is not used by the graph", what);
-            ggml_backend_tensor_set(t, d, 0, ggml_nbytes(t));
-        }
-
-        mBe.compute(mGraph);
-    }
-
-    std::vector<float> get(ggml_tensor* t) const
-    {
-        DTT_CHECK(t->type == GGML_TYPE_F32 && ggml_is_contiguous(t), "%s: not a contiguous f32 tensor", t->name);
-        std::vector<float> v(static_cast<size_t>(ggml_nelements(t)));
-
-        if (mMode == Mode::Run) {
-            ggml_backend_tensor_get(t, v.data(), 0, ggml_nbytes(t));
-        }
-
-        return v;
-    }
-
-    /** A weight tensor's values on the host (f32 or f16). */
-    static std::vector<float> hostCopy(ggml_tensor* t)
-    {
-        std::vector<float> v(static_cast<size_t>(ggml_nelements(t)));
-
-        if (t->type == GGML_TYPE_F32) {
-            ggml_backend_tensor_get(t, v.data(), 0, ggml_nbytes(t));
-        } else {
-            DTT_CHECK_MODEL(t->type == GGML_TYPE_F16, "%s: unsupported type", t->name);
-            std::vector<ggml_fp16_t> h(v.size());
-            ggml_backend_tensor_get(t, h.data(), 0, ggml_nbytes(t));
-            ggml_fp16_to_fp32_row(h.data(), v.data(), static_cast<int64_t>(v.size()));
-        }
-
-        return v;
-    }
-
 private:
-    ggml_context* begin()
-    {
-        reset();
-        ggml_init_params ip = {
-            ggml_tensor_overhead() * MAX_NODES * 4 + ggml_graph_overhead_custom(MAX_NODES, false), nullptr, true};
-        mCtx.reset(ggml_init(ip));
-        DTT_REQUIRE(Error::OutOfMemory, mCtx != nullptr, "ggml_init failed");
-        mGraph = ggml_new_graph_custom(mCtx.get(), MAX_NODES, false);
-        return mCtx.get();
-    }
-
-    void reset()
-    {
-        mCtx.reset();
-        mGraph = nullptr;
-        mInputs.clear();
-    }
-
-    void resetAllocator() { mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(mBe.get()))); }
-
     const Backend& mBe;
     const Mode mMode;
     std::mutex mMutex;
-    ggml_context_ptr mCtx;
     ggml_gallocr_ptr mAlloc;
-    ggml_cgraph* mGraph = nullptr;
-    std::vector<std::pair<ggml_tensor*, const float*>> mInputs;
 };
 
 DrumNets::DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk)
@@ -439,6 +402,8 @@ DrumNets::DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk)
             e->c_b[c] = mf.tensor(format("%s.cq.c%d.b", q.c_str(), c + 1));
             e->n_w[c] = mf.tensor(format("%s.cq.n%d.w", q.c_str(), c + 1));
             e->n_b[c] = mf.tensor(format("%s.cq.n%d.b", q.c_str(), c + 1));
+            e->n_w_host[c] = mf.hostF32(format("%s.cq.n%d.w", q.c_str(), c + 1));
+            e->n_b_host[c] = mf.hostF32(format("%s.cq.n%d.b", q.c_str(), c + 1));
         }
 
         e->proj_w = mf.tensor(q + ".cq.proj.w");
@@ -462,10 +427,10 @@ DrumNets::DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk)
         e->delta_b = mf.tensor(q + ".delta.b");
         e->timp_w = mf.tensor(q + ".timp.w");
         e->timp_b = mf.tensor(q + ".timp.b");
-        e->g0_w = mf.hostF32(q + ".gate0.w");
-        e->g0_b = mf.hostF32(q + ".gate0.b");
-        e->g2_w = mf.hostF32(q + ".gate2.w");
-        e->g2_b = mf.hostF32(q + ".gate2.b");
+        e->gate0_w = mf.tensor(q + ".gate0.w");
+        e->gate0_b = mf.tensor(q + ".gate0.b");
+        e->gate2_w = mf.tensor(q + ".gate2.w");
+        e->gate2_b = mf.tensor(q + ".gate2.b");
         mExperts.push_back(std::move(e));
     }
 
@@ -475,7 +440,8 @@ DrumNets::DrumNets(const ModelFile& mf, const Backend& be, int cq_chunk)
 
 DrumNets::~DrumNets() = default;
 
-std::vector<float> DrumNets::embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b) const
+std::vector<float>
+    DrumNets::embedChunk(Exec& ex, const Net& w, const float* feats, int stride, int a, int b, int threads) const
 {
     const int L = b - a, F0 = mNMel;
     std::vector<float> xin(static_cast<size_t>(L) * F0);
@@ -486,130 +452,89 @@ std::vector<float> DrumNets::embedChunk(Exec& ex, const Net& w, const float* fea
         }
     }
 
-    std::vector<float> zeros;
-    Exec::Session session(ex);
-    ggml_context* ctx = session.ctx();
+    std::vector<float> gi; // the band GRU's input projections, (N, F, 6m)
+    int N = 0, F = 0;
+    {
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
 
-    // stem. On a GPU everything runs channels-first, [F, T, C, 1] (torch (B, C, T, F)). On the CPU backend the residual
-    // blocks run channels-last, [C, F, T, 1]: ggml's CPU depthwise conv is vectorised over channels only in that layout
-    // (the channels-first kernel is a scalar loop), and the 1x1 conv becomes a plain matmul instead of im2col + GEMM +
-    // permute. The full convs and the max pools read channels-first, so the layout is switched around them.
-    const bool cl = mBe.isCpu();
-    ggml_tensor* x = ex.input({F0, L, 1, 1}, xin.data());
-    bool is_cl = false; // the layout of x
+        // stem. On a GPU everything runs channels-first, [F, T, C, 1] (torch (B, C, T, F)). On the CPU backend the
+        // residual blocks run channels-last, [C, F, T, 1]: ggml's CPU depthwise conv is vectorised over channels only
+        // in that layout (the channels-first kernel is a scalar loop), and the 1x1 conv becomes a plain matmul instead
+        // of im2col + GEMM + permute. The full convs and the max pools read channels-first, so the layout is switched
+        // around them.
+        const bool cl = mBe.isCpu();
+        ggml_tensor* x = graph.input({F0, L, 1, 1}, xin.data());
+        bool is_cl = false; // the layout of x
 
-    // [C,F,T] -> [F,T,C], and back
-    auto toCf = [&](ggml_tensor* t) { return is_cl ? ggml_cont(ctx, ggml_permute(ctx, t, 2, 0, 1, 3)) : t; };
-    auto toCl = [&](ggml_tensor* t) { return is_cl ? t : ggml_cont(ctx, ggml_permute(ctx, t, 1, 2, 0, 3)); };
+        // [C,F,T] -> [F,T,C], and back
+        auto toCf = [&](ggml_tensor* t) { return is_cl ? ggml_cont(ctx, ggml_permute(ctx, t, 2, 0, 1, 3)) : t; };
+        auto toCl = [&](ggml_tensor* t) { return is_cl ? t : ggml_cont(ctx, ggml_permute(ctx, t, 1, 2, 0, 3)); };
 
-    for (const DrumStemLayer& l: w.stem) {
-        if (l.kind == 'c') {
-            x = ggml_conv_2d_direct(ctx, l.w, toCf(x), 1, 1, 1, 1, 1, 1);
-            is_cl = false;
+        for (const DrumStemLayer& l: w.stem) {
+            if (l.kind == 'c') {
+                x = ggml_conv_2d_direct(ctx, l.w, toCf(x), 1, 1, 1, 1, 1, 1);
+                is_cl = false;
 
-            if (cl) {
-                x = toCl(x);
-                is_cl = true;
-                x = ggml_silu(ctx, ggml_add(ctx, x, l.b));
+                if (cl) {
+                    x = toCl(x);
+                    is_cl = true;
+                    x = ggml_silu(ctx, ggml_add(ctx, x, l.b));
+                } else {
+                    x = ggml_silu(ctx, ggml_add(ctx, x, chan(ctx, l.b)));
+                }
+            } else if (l.kind == 'r') {
+                const int64_t C = l.pw_w->ne[0];
+
+                if (cl) {
+                    x = toCl(x);
+                    is_cl = true;
+                    ggml_tensor* d = ggml_conv_2d_dw_direct(ctx,
+                                                            ggml_permute(ctx, l.dw_wcl, 3, 2, 0, 1),
+                                                            ggml_permute(ctx, x, 2, 0, 1, 3),
+                                                            1,
+                                                            1,
+                                                            1,
+                                                            1,
+                                                            1,
+                                                            1); // CWHN in and out
+                    d = ggml_silu(ctx, ggml_add(ctx, ggml_permute(ctx, d, 1, 2, 0, 3), l.dw_b)); // [C, F, T]
+                    ggml_tensor* y = linear(ctx, l.pw_w, l.pw_b, ggml_reshape_2d(ctx, d, C, d->ne[1] * d->ne[2]));
+                    x = ggml_add(ctx, x, ggml_reshape_4d(ctx, y, C, x->ne[1], x->ne[2], 1));
+                } else {
+                    ggml_tensor* d = ggml_conv_2d_dw_direct(ctx, l.dw_w, x, 1, 1, 1, 1, 1, 1);
+                    d = ggml_silu(ctx, ggml_add(ctx, d, chan(ctx, l.dw_b)));
+                    d = ggml_conv_2d_direct(ctx, ggml_reshape_4d(ctx, l.pw_w, 1, 1, C, C), d, 1, 1, 0, 0, 1, 1);
+                    x = ggml_add(ctx, x, ggml_add(ctx, d, chan(ctx, l.pw_b)));
+                }
             } else {
-                x = ggml_silu(ctx, ggml_add(ctx, x, chan(ctx, l.b)));
+                x = ggml_pool_2d(ctx, toCf(x), GGML_OP_POOL_MAX, l.pf, l.pt, l.pf, l.pt, 0.0f, 0.0f);
+                is_cl = false;
             }
-        } else if (l.kind == 'r') {
-            const int64_t C = l.pw_w->ne[0];
-
-            if (cl) {
-                x = toCl(x);
-                is_cl = true;
-                ggml_tensor* d = ggml_conv_2d_dw_direct(ctx,
-                                                        ggml_permute(ctx, l.dw_wcl, 3, 2, 0, 1),
-                                                        ggml_permute(ctx, x, 2, 0, 1, 3),
-                                                        1,
-                                                        1,
-                                                        1,
-                                                        1,
-                                                        1,
-                                                        1); // CWHN in and out
-                d = ggml_silu(ctx, ggml_add(ctx, ggml_permute(ctx, d, 1, 2, 0, 3), l.dw_b)); // [C, F, T]
-                ggml_tensor* y = lin(ctx, l.pw_w, l.pw_b, ggml_reshape_2d(ctx, d, C, d->ne[1] * d->ne[2]));
-                x = ggml_add(ctx, x, ggml_reshape_4d(ctx, y, C, x->ne[1], x->ne[2], 1));
-            } else {
-                ggml_tensor* d = ggml_conv_2d_dw_direct(ctx, l.dw_w, x, 1, 1, 1, 1, 1, 1);
-                d = ggml_silu(ctx, ggml_add(ctx, d, chan(ctx, l.dw_b)));
-                d = ggml_conv_2d_direct(ctx, ggml_reshape_4d(ctx, l.pw_w, 1, 1, C, C), d, 1, 1, 0, 0, 1, 1);
-                x = ggml_add(ctx, x, ggml_add(ctx, d, chan(ctx, l.pw_b)));
-            }
-        } else {
-            x = ggml_pool_2d(ctx, toCf(x), GGML_OP_POOL_MAX, l.pf, l.pt, l.pf, l.pt, 0.0f, 0.0f);
-            is_cl = false;
-        }
-    }
-
-    // the band GRU reads channels-last [C, F, N]
-    ggml_tensor* xcl = toCl(x);
-    x = toCf(x);
-    const int64_t F = x->ne[0], N = x->ne[1], C = x->ne[2];
-
-    // BandGRU: a bidirectional GRU across the F bands of every frame (N sequences of F steps). Input projections of
-    // both directions in one matmul: [2 * 3m, F, N] (b_hr, b_hz pre-added)
-    ggml_tensor* x2 = ggml_reshape_2d(ctx, xcl, C, F * N);
-    const int64_t m = w.m;
-    const size_t es = sizeof(float);
-    ggml_tensor* gi = ggml_reshape_3d(ctx, lin(ctx, w.ih_w, w.ih_b, x2), 6 * m, F, N);
-
-    if (cl) {
-        // CPU backend: the recurrence on the host (20 unrolled steps would be ~700 nodes, each a thread barrier)
-        ex.output(gi);
-        ex.compute("the drum stem");
-        const auto g = ex.get(gi);
-        std::vector<float> y(static_cast<size_t>(N) * mW);
-        w.bgru.run(g.data(), static_cast<int>(N), static_cast<int>(F), y.data(), mBe.threads());
-        return y;
-    }
-
-    // GPU: unrolled in the graph
-    zeros.assign(static_cast<size_t>(m * N), 0.0f);
-    ggml_tensor* h0 = ex.input({m, N}, zeros.data());
-    auto direction = [&](int d, ggml_tensor* hh_w, ggml_tensor* bn, ggml_tensor*& hn, ggml_tensor*& sum) {
-        ggml_tensor* h = h0;
-        sum = nullptr;
-
-        for (int64_t s = 0; s < F; s++) {
-            const int64_t f = d == 1 ? F - 1 - s : s;
-            ggml_tensor* gt = ggml_view_2d(ctx, gi, 3 * m, N, gi->nb[2], f * gi->nb[1] + d * 3 * m * es);
-            ggml_tensor* gh = ggml_mul_mat(ctx, hh_w, h); // [3m, N]
-            accF32(gh);
-            ggml_tensor* rz = ggml_sigmoid(ctx,
-                                           ggml_add(ctx,
-                                                    ggml_view_2d(ctx, gt, 2 * m, N, gt->nb[1], 0),
-                                                    ggml_view_2d(ctx, gh, 2 * m, N, gh->nb[1], 0)));
-            ggml_tensor* r = ggml_view_2d(ctx, rz, m, N, rz->nb[1], 0);
-            ggml_tensor* z = ggml_view_2d(ctx, rz, m, N, rz->nb[1], m * es);
-            ggml_tensor* ghn = ggml_add(ctx, ggml_view_2d(ctx, gh, m, N, gh->nb[1], 2 * m * es), bn);
-            ggml_tensor* n = ggml_tanh(
-                ctx, ggml_add(ctx, ggml_view_2d(ctx, gt, m, N, gt->nb[1], 2 * m * es), ggml_mul(ctx, r, ghn)));
-            h = ggml_add(ctx, n, ggml_mul(ctx, z, ggml_sub(ctx, h, n))); // (1 - z) n + z h
-            sum = sum == nullptr ? h : ggml_add(ctx, sum, h);
         }
 
-        hn = h;
-    };
+        // BandGRU: a bidirectional GRU across the F bands of every frame (N sequences of F steps). Its input
+        // projections for both directions are one matmul here, [2 * 3m, F, N] (b_hr, b_hz pre-added); the recurrence
+        // runs on the host.
+        ggml_tensor* xcl = toCl(x); // [C, F, N]
+        F = static_cast<int>(xcl->ne[1]);
+        N = static_cast<int>(xcl->ne[2]);
+        ggml_tensor* proj = linear(ctx, w.ih_w, w.ih_b, ggml_reshape_2d(ctx, xcl, xcl->ne[0], xcl->ne[1] * xcl->ne[2]));
+        graph.output(proj);
+        graph.compute("the drum stem");
+        gi = graph.get(proj);
+    }
 
-    ggml_tensor *hf, *sf, *hr, *sr;
-    direction(0, w.hhf_w, w.hhf_bn, hf, sf);
-    direction(1, w.hhr_w, w.hhr_bn, hr, sr);
-    const float inv = 1.0f / static_cast<float>(F);
-    ggml_tensor* zc = ggml_concat(
-        ctx, ggml_concat(ctx, hf, hr, 0), ggml_concat(ctx, ggml_scale(ctx, sf, inv), ggml_scale(ctx, sr, inv), 0), 0);
-    ggml_tensor* y = lin(ctx, w.proj_w, w.proj_b, zc); // [W, N]
-    ex.output(y);
-    ex.compute("the drum stem");
-    return ex.get(y);
+    std::vector<float> y(static_cast<size_t>(N) * mW);
+    w.bgru.run(gi.data(), N, F, y.data(), threads);
+    return y;
 }
 
-std::vector<float> DrumNets::embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path) const
+std::vector<float>
+    DrumNets::embed(Exec& ex, const Net& w, const float* feats, int stride, int T, bool long_path, int threads) const
 {
     if (!long_path) {
-        return embedChunk(ex, w, feats, stride, 0, T);
+        return embedChunk(ex, w, feats, stride, 0, T, threads);
     }
 
     // DrumNet.embed_long: windows of chunk frames with margin frames of context each side
@@ -618,7 +543,7 @@ std::vector<float> DrumNets::embed(Exec& ex, const Net& w, const float* feats, i
 
     for (int s = 0; s < T; s += mChunk) {
         const int a = std::max(0, s - mMargin), b = std::min(T, s + mChunk + mMargin);
-        const auto h = embedChunk(ex, w, feats, stride, a, b);
+        const auto h = embedChunk(ex, w, feats, stride, a, b, threads);
         const int lo = (s - a) / 2, cnt = (std::min(s + mChunk, T) - s) / 2;
         DTT_CHECK(static_cast<size_t>(lo + cnt) * mW <= h.size(), "embed_long window out of range");
         out.insert(out.end(), h.begin() + static_cast<size_t>(lo) * mW, h.begin() + static_cast<size_t>(lo + cnt) * mW);
@@ -627,108 +552,90 @@ std::vector<float> DrumNets::embed(Exec& ex, const Net& w, const float* feats, i
     return out;
 }
 
-void DrumNets::trunk(Exec& ex,
-                     const Net& w,
-                     const std::vector<float>& c,
-                     int N,
-                     int threads,
-                     std::vector<float>& h,
-                     std::vector<float>& z,
-                     std::vector<float>& v) const
+DrumNets::Trunk DrumNets::trunk(Exec& ex, const Net& w, const std::vector<float>& c, int N, int threads) const
 {
     const int W = mW;
+    Trunk out;
 
     // conv block, then the GRU block's input projections (its LayerNorm's affine folded in)
     std::vector<float> x1, gi;
     {
-        Exec::Session session(ex);
-        ggml_context* ctx = session.ctx();
-        ggml_tensor* x = ex.input({W, N}, c.data());
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
+        ggml_tensor* x = graph.input({W, N}, c.data());
 
         ggml_tensor* k = ggml_permute(ctx, w.tb_dw_w, 3, 2, 0, 1); // [K, 1, 1, W]
         ggml_tensor* xv = ggml_permute(ctx, ggml_reshape_4d(ctx, x, W, N, 1, 1), 2, 0, 1, 3); // CWHN view [N, 1, W, 1]
         ggml_tensor* d = ggml_conv_2d_dw_direct(ctx, k, xv, 1, 1, mTbPad, 0, mTbDil, 1);
         d = ggml_add(ctx, ggml_permute(ctx, d, 1, 2, 0, 3), w.tb_dw_b); // [W, N, 1, 1]
         d = ggml_silu(ctx, d);
-        ggml_tensor* y1 = ggml_add(ctx, x, lin(ctx, w.tb_pw_w, w.tb_pw_b, ggml_reshape_2d(ctx, d, W, N)));
-        ggml_tensor* g = lin(ctx, w.gru_ih_w, w.gru_ih_b, ggml_norm(ctx, y1, LN_EPS));
+        ggml_tensor* y1 = ggml_add(ctx, x, linear(ctx, w.tb_pw_w, w.tb_pw_b, ggml_reshape_2d(ctx, d, W, N)));
+        ggml_tensor* proj = linear(ctx, w.gru_ih_w, w.gru_ih_b, ggml_norm(ctx, y1, LN_EPS));
 
-        ex.output(y1);
-        ex.output(g);
-        ex.compute("the drum conv block");
+        graph.output(y1);
+        graph.output(proj);
+        graph.compute("the drum conv block");
 
-        x1 = ex.get(y1);
-        gi = ex.get(g);
+        x1 = graph.get(y1);
+        gi = graph.get(proj);
     }
 
     const int H = w.gru.hidden();
     std::vector<float> y(static_cast<size_t>(N) * 2 * H);
     w.gru.runBoth(gi.data(), N, y.data(), threads);
 
-    // GRU block output + residual, song attention, the heads' projections
+    // GRU block output + residual, song attention, the velocities, the towers' input projections
     std::vector<float> tg;
     {
-        Exec::Session session(ex);
-        ggml_context* ctx = session.ctx();
-        ggml_tensor* xa = ex.input({W, N}, x1.data());
-        ggml_tensor* ya = ex.input({2 * H, N}, y.data());
-        ggml_tensor* a = ggml_add(ctx, xa, lin(ctx, w.gru_out_w, w.gru_out_b, ya));
-        ggml_tensor* qkv = lin(ctx, w.qkv_w, w.qkv_b, ggml_norm(ctx, a, LN_EPS)); // the norm's affine folded into qkv
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
+        ggml_tensor* xa = graph.input({W, N}, x1.data());
+        ggml_tensor* ya = graph.input({2 * H, N}, y.data());
+        ggml_tensor* a = ggml_add(ctx, xa, linear(ctx, w.gru_out_w, w.gru_out_b, ya));
+        ggml_tensor* qkv = linear(ctx, w.qkv_w, w.qkv_b, ggml_norm(ctx, a, LN_EPS)); // the norm's affine is in qkv
         ggml_tensor* att = songAttention(ctx, qkv, mAttnHeads);
-        ggml_tensor* hh = ggml_add(ctx, a, lin(ctx, w.o_w, w.o_b, att));
-        ggml_tensor* zr = lin(ctx, w.rest_w, w.rest_b, hh);
-        ggml_tensor* vv = lin(ctx, w.vel_w, w.vel_b, hh);
-        ggml_tensor* t = lin(ctx, w.tw_ih_w, w.tw_ih_b, hh);
+        ggml_tensor* h = ggml_add(ctx, a, linear(ctx, w.o_w, w.o_b, att));
+        ggml_tensor* vel = ggml_sigmoid(ctx, linear(ctx, w.vel_w, w.vel_b, h));
+        ggml_tensor* proj = linear(ctx, w.tw_ih_w, w.tw_ih_b, h);
 
-        for (ggml_tensor* o: {hh, zr, vv, t}) {
-            ex.output(o);
+        for (ggml_tensor* o: {h, vel, proj}) {
+            graph.output(o);
         }
 
-        ex.compute("the drum trunk");
-        h = ex.get(hh);
-        z = ex.get(zr);
-        v = ex.get(vv);
-        tg = ex.get(t);
+        graph.compute("the drum trunk");
+        out.h = graph.get(h);
+        out.vel = graph.get(vel);
+        tg = graph.get(proj);
     }
 
-    // family towers: one bidirectional GRU each over the whole song, then its head writes its keys
-    const int K = mK;
-    const int nt = static_cast<int>(w.towers.size());
-    const int th = nt > 0 ? w.towers[0].gru.hidden() : 0;
-    const int tstride = static_cast<int>(tg.size() / N);
+    // family towers: one bidirectional GRU each over the whole song
+    const int nt = static_cast<int>(w.towers.size()), th = w.towers.front().hidden();
+    const int tstride = static_cast<int>(tg.size() / N), ostride = nt * 2 * th;
     DTT_CHECK(tstride == nt * 6 * th, "tower projections: %d columns for %d towers of %d", tstride, nt, th);
-    std::vector<float> tout(static_cast<size_t>(N) * nt * 2 * th);
-    const int ostride = nt * 2 * th;
+    std::vector<float> tout(static_cast<size_t>(N) * ostride);
     parallelFor(2 * nt, threads, [&](int job) {
         const int g = job / 2, dir = job % 2;
-        w.towers[g].gru.run(
+        w.towers[g].run(
             dir, tg.data() + g * 6 * th + dir * 3 * th, tstride, N, tout.data() + g * 2 * th + dir * th, ostride);
     });
 
-    for (int g = 0; g < nt; g++) {
-        const auto& tw = w.towers[g];
-        const int ng = static_cast<int>(tw.idx.size()), in = 2 * th + W;
-
-        for (int t = 0; t < N; t++) {
-            const float* to = tout.data() + static_cast<size_t>(t) * ostride + g * 2 * th;
-            const float* ht = h.data() + static_cast<size_t>(t) * W;
-
-            for (int j = 0; j < ng; j++) {
-                const float* wr = tw.head_w.data() + static_cast<size_t>(j) * in;
-                double acc = 0.0;
-
-                for (int k2 = 0; k2 < 2 * th; k2++) {
-                    acc += static_cast<double>(wr[k2]) * to[k2];
-                }
-
-                for (int k2 = 0; k2 < W; k2++) {
-                    acc += static_cast<double>(wr[2 * th + k2]) * ht[k2];
-                }
-
-                z[static_cast<size_t>(t) * K + tw.idx[j]] = static_cast<float>(acc) + tw.head_b[j];
-            }
-        }
+    // the heads: every key from [the towers' outputs | h]
+    {
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
+        ggml_tensor* in =
+            ggml_concat(ctx, graph.input({ostride, N}, tout.data()), graph.input({W, N}, out.h.data()), 0);
+        ggml_tensor* z =
+            linear(ctx, graph.input({ostride + W, mK}, w.heads_w.data()), graph.input({mK}, w.heads_b.data()), in);
+        ggml_tensor* drum = ggml_sigmoid(ctx, z);
+        graph.output(z);
+        graph.output(drum);
+        graph.compute("the drum heads");
+        out.z = graph.get(z);
+        out.drum = graph.get(drum);
     }
+
+    return out;
 }
 
 ggml_tensor* DrumNets::cqConv(ggml_context* ctx, const Expert& w, int i, ggml_tensor* x) const
@@ -744,7 +651,7 @@ ggml_tensor* DrumNets::cqProj(ggml_context* ctx, const Expert& w, ggml_tensor* z
 {
     // (B, C, T, F) -> (B, T, C * F): per frame, index c * F + f
     ggml_tensor* pz = ggml_cont(ctx, ggml_permute(ctx, z3, 0, 2, 1, 3)); // [F, C, N]
-    return ggml_silu(ctx, lin(ctx, w.proj_w, w.proj_b, ggml_reshape_2d(ctx, pz, pz->ne[0] * pz->ne[1], pz->ne[2])));
+    return ggml_silu(ctx, linear(ctx, w.proj_w, w.proj_b, ggml_reshape_2d(ctx, pz, pz->ne[0] * pz->ne[1], pz->ne[2])));
 }
 
 std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* cqin, int T) const
@@ -777,9 +684,9 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
             }
 
             std::vector<std::vector<float>> scv, shv;
-            Exec::Session session(ex);
-            ggml_context* ctx = session.ctx();
-            ggml_tensor* x = ex.input({Fq, L, 3, 1}, xin.data());
+            Exec::Graph graph(ex);
+            ggml_context* ctx = graph.ctx();
+            ggml_tensor* x = graph.input({Fq, L, 3, 1}, xin.data());
             ggml_tensor* onest = nullptr;
             ggml_tensor* z2 = nullptr;
             ggml_tensor* rs = nullptr;
@@ -798,7 +705,7 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
                         }
 
                         if (onest == nullptr) {
-                            onest = ex.input({Fq}, ones.data());
+                            onest = graph.input({Fq}, ones.data());
                         }
 
                         ggml_tensor* y = ggml_mul_mat(ctx, t, onest); // SUM_ROWS is one task on the CPU backend
@@ -812,8 +719,8 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
                 }
 
                 const int Ci = static_cast<int>(x->ne[2]);
-                ggml_tensor* a = ex.input({1, 1, Ci, 1}, sc[i].data());
-                ggml_tensor* b = ex.input({1, 1, Ci, 1}, sh[i].data());
+                ggml_tensor* a = graph.input({1, 1, Ci, 1}, sc[i].data());
+                ggml_tensor* b = graph.input({1, 1, Ci, 1}, sh[i].data());
                 x = ggml_silu(ctx, ggml_add(ctx, ggml_mul(ctx, x, a), b));
 
                 if (i == 1) {
@@ -822,10 +729,10 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
             }
 
             if (pass < 3) {
-                ex.output(rs);
-                ex.output(rs2);
-                ex.compute("the drum cq branch statistics");
-                const auto r1 = ex.get(rs), r2 = ex.get(rs2);
+                graph.output(rs);
+                graph.output(rs2);
+                graph.compute("the drum cq branch statistics");
+                const auto r1 = graph.get(rs), r2 = graph.get(rs2);
 
                 // the window's own frames: feature frames [2 u0, 2 u1) for layer 0,
                 // frames [u0, u1) at half rate after it
@@ -842,9 +749,9 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
             } else {
                 x = ggml_add(ctx, x, z2);
                 ggml_tensor* cqo = cqProj(ctx, w, x); // [D, window frames]
-                ex.output(cqo);
-                ex.compute("the drum cq branch");
-                const auto o = ex.get(cqo);
+                graph.output(cqo);
+                graph.compute("the drum cq branch");
+                const auto o = graph.get(cqo);
                 const int D = static_cast<int>(cqo->ne[0]);
 
                 if (out.empty()) {
@@ -860,7 +767,7 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
 
         if (pass < 3) {
             // GroupNorm(4, C): mean and variance per group over its channels and every (frame, band); then the affine
-            const auto gamma = ex.hostCopy(w.n_w[pass]), beta = ex.hostCopy(w.n_b[pass]);
+            const std::vector<float>&gamma = w.n_w_host[pass], &beta = w.n_b_host[pass];
             const int k = C / GROUPS;
             const double n = static_cast<double>(pass == 0 ? T : N) * Fq * k;
             sc[pass].resize(C);
@@ -888,26 +795,17 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
     return out;
 }
 
-float DrumNets::expert(Exec& ex,
-                       const Expert& w,
-                       const float* feats,
-                       int T,
-                       int threads,
-                       std::vector<float>& base,
-                       std::vector<float>& drum,
-                       std::vector<float>& timp,
-                       std::vector<float>& vel) const
+DrumNets::ExpertOut DrumNets::expert(Exec& ex, const Expert& w, const float* feats, int T, int threads) const
 {
     const int stride = mNMel + mNCq, N = T / 2, K = mK;
     const bool long_path = T > mChunk + 2 * mMargin;
-    const auto c = embed(ex, w.base, feats, stride, T, long_path);
-    std::vector<float> h0, z0, v0;
-    trunk(ex, w.base, c, N, threads, h0, z0, v0);
+    const auto c = embed(ex, w.base, feats, stride, T, long_path, threads);
+    Trunk base = trunk(ex, w.base, c, N, threads);
 
     // CQBranch input: level-free (minus the mean over the whole song, / 4),
     // stacked with itself shifted up 14 and 24 bands
     const int Fq = mNCq;
-    std::vector<float> cqin(static_cast<size_t>(3) * T * Fq), sz0(z0.size());
+    std::vector<float> cqin(static_cast<size_t>(3) * T * Fq);
     {
         double sum = 0.0;
 
@@ -946,10 +844,6 @@ float DrumNets::expert(Exec& ex,
                 }
             }
         }
-
-        for (size_t i = 0; i < z0.size(); i++) {
-            sz0[i] = sigmoid(z0[i]);
-        }
     }
 
     std::vector<float> cq, gi1;
@@ -959,14 +853,14 @@ float DrumNets::expert(Exec& ex,
         cq = cqChunked(ex, w, cqin.data(), T);
     } else {
         std::vector<float> ones;
-        Exec::Session session(ex);
-        ggml_context* ctx = session.ctx();
-        ggml_tensor* x = ex.input({Fq, T, 3, 1}, cqin.data());
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
+        ggml_tensor* x = graph.input({Fq, T, 3, 1}, cqin.data());
         ggml_tensor* ones_t = nullptr;
 
         if (mBe.isCpu()) {
             ones.assign(static_cast<size_t>(std::max(T, Fq)), 1.0f);
-            ones_t = ex.input({static_cast<int64_t>(ones.size())}, ones.data());
+            ones_t = graph.input({static_cast<int64_t>(ones.size())}, ones.data());
         }
 
         ggml_tensor* z2 = nullptr;
@@ -983,24 +877,25 @@ float DrumNets::expert(Exec& ex,
         x = ggml_add(ctx, x, z2); // [F, N, C, 1]
         DTT_CHECK(x->ne[1] == N, "cq branch frames %lld != %d", static_cast<long long>(x->ne[1]), N);
         ggml_tensor* cqo = cqProj(ctx, w, x);
-        ex.output(cqo);
-        ex.compute("the drum cq branch");
-        cq = ex.get(cqo);
+        graph.output(cqo);
+        graph.compute("the drum cq branch");
+        cq = graph.get(cqo);
     }
 
     {
-        // the adapter's input and the first GRU layer's input projections
-        Exec::Session session(ex);
-        ggml_context* ctx = session.ctx();
-        ggml_tensor* cqo = ex.input({static_cast<int64_t>(cq.size() / N), N}, cq.data());
-        ggml_tensor* h0t = ex.input({mW, N}, h0.data());
-        ggml_tensor* sz = ex.input({K, N}, sz0.data());
-        ggml_tensor* in = ggml_concat(ctx, ggml_concat(ctx, h0t, cqo, 0), sz, 0);
-        ggml_tensor* at = ggml_silu(ctx, lin(ctx, w.inp_w, w.inp_b, in));
-        ggml_tensor* g1 = lin(ctx, w.rnn_ih_w[0], w.rnn_ih_b[0], at);
-        ex.output(g1);
-        ex.compute("the drum adapter input");
-        gi1 = ex.get(g1);
+        // the adapter's input (the base model's h and drum probabilities, the cq branch) and the first GRU layer's
+        // input projections
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
+        ggml_tensor* cqo = graph.input({static_cast<int64_t>(cq.size() / N), N}, cq.data());
+        ggml_tensor* h0 = graph.input({mW, N}, base.h.data());
+        ggml_tensor* drum0 = graph.input({K, N}, base.drum.data());
+        ggml_tensor* in = ggml_concat(ctx, ggml_concat(ctx, h0, cqo, 0), drum0, 0);
+        ggml_tensor* at = ggml_silu(ctx, linear(ctx, w.inp_w, w.inp_b, in));
+        ggml_tensor* proj = linear(ctx, w.rnn_ih_w[0], w.rnn_ih_b[0], at);
+        graph.output(proj);
+        graph.compute("the drum adapter input");
+        gi1 = graph.get(proj);
     }
 
     // the adapter's 2-layer bidirectional GRU: recurrences on the host, the second layer's projections in a graph
@@ -1011,13 +906,11 @@ float DrumNets::expert(Exec& ex,
     for (size_t l = 1; l < w.rnn.size(); l++) {
         std::vector<float> gi;
         {
-            Exec::Session session(ex);
-            ggml_context* ctx = session.ctx();
-            ggml_tensor* x = ex.input({2 * Hr, N}, r.data());
-            ggml_tensor* g = lin(ctx, w.rnn_ih_w[l], w.rnn_ih_b[l], x);
-            ex.output(g);
-            ex.compute("the drum adapter GRU projections");
-            gi = ex.get(g);
+            Exec::Graph graph(ex);
+            ggml_tensor* proj = linear(graph.ctx(), w.rnn_ih_w[l], w.rnn_ih_b[l], graph.input({2 * Hr, N}, r.data()));
+            graph.output(proj);
+            graph.compute("the drum adapter GRU projections");
+            gi = graph.get(proj);
         }
 
         std::vector<float> out(static_cast<size_t>(N) * 2 * w.rnn[l].hidden());
@@ -1025,70 +918,39 @@ float DrumNets::expert(Exec& ex,
         r.swap(out);
     }
 
-    // self-attention over the whole song, LayerNorm, heads
-    std::vector<float> ln, delta;
+    // self-attention over the whole song and LayerNorm; then the drum probabilities (the base model's logits + the
+    // adapter's), the timpani's, and the router
+    ExpertOut out;
     {
-        Exec::Session session(ex);
-        ggml_context* ctx = session.ctx();
-        ggml_tensor* x = ex.input({2 * Hr, N}, r.data());
-        ggml_tensor* qkv = lin(ctx, w.qkv_w, w.qkv_b, x);
-        ggml_tensor* o = songAttention(ctx, qkv, mExHeads);
-        ggml_tensor* at2 = ggml_add(ctx, x, lin(ctx, w.ao_w, w.ao_b, o));
-        ggml_tensor* l2 = ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, at2, LN_EPS), w.ln_w), w.ln_b);
-        ggml_tensor* dl = lin(ctx, w.delta_w, w.delta_b, l2);
-        ggml_tensor* tp = lin(ctx, w.timp_w, w.timp_b, l2);
+        Exec::Graph graph(ex);
+        ggml_context* ctx = graph.ctx();
+        const int64_t D = 2 * Hr;
+        ggml_tensor* x = graph.input({D, N}, r.data());
+        ggml_tensor* z0 = graph.input({K, N}, base.z.data());
+        ggml_tensor* qkv = linear(ctx, w.qkv_w, w.qkv_b, x);
+        ggml_tensor* att = ggml_add(ctx, x, linear(ctx, w.ao_w, w.ao_b, songAttention(ctx, qkv, mExHeads)));
+        ggml_tensor* ln = ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, att, LN_EPS), w.ln_w), w.ln_b);
+        ggml_tensor* drum = ggml_sigmoid(ctx, ggml_add(ctx, z0, linear(ctx, w.delta_w, w.delta_b, ln)));
+        ggml_tensor* timp = ggml_sigmoid(ctx, linear(ctx, w.timp_w, w.timp_b, ln));
 
-        for (ggml_tensor* t: {l2, dl, tp}) {
-            ex.output(t);
+        // the router: a gate on the LayerNorm output's mean over the whole recording
+        ggml_tensor* mean = ggml_sum_rows(ctx, ggml_cont(ctx, ggml_transpose(ctx, ln))); // [1, D]
+        mean = ggml_scale(ctx, ggml_reshape_2d(ctx, mean, D, 1), 1.0f / static_cast<float>(N));
+        ggml_tensor* gate = ggml_silu(ctx, linear(ctx, w.gate0_w, w.gate0_b, mean));
+        ggml_tensor* router = ggml_sigmoid(ctx, linear(ctx, w.gate2_w, w.gate2_b, gate));
+
+        for (ggml_tensor* t: {drum, timp, router}) {
+            graph.output(t);
         }
 
-        ex.compute("the drum adapter");
-        ln = ex.get(l2);
-        delta = ex.get(dl);
-        timp = ex.get(tp);
+        graph.compute("the drum adapter");
+        out.drum = graph.get(drum);
+        out.timp = graph.get(timp);
+        out.router = graph.get(router).front();
     }
 
-    // router: the gate on the LayerNorm output's mean over the whole recording
-    const int D = 2 * Hr;
-    std::vector<double> mean_r(D, 0.0);
-
-    for (int t = 0; t < N; t++) {
-        for (int k = 0; k < D; k++) {
-            mean_r[k] += ln[static_cast<size_t>(t) * D + k];
-        }
-    }
-
-    std::vector<float> mr(D);
-
-    for (int k = 0; k < D; k++) {
-        mr[k] = static_cast<float>(mean_r[k]) / static_cast<float>(N);
-    }
-
-    const int G = static_cast<int>(w.g0_b.size());
-    double logit = w.g2_b[0];
-
-    for (int j = 0; j < G; j++) {
-        double acc = 0.0;
-
-        for (int k = 0; k < D; k++) {
-            acc += static_cast<double>(w.g0_w[static_cast<size_t>(j) * D + k]) * mr[k];
-        }
-
-        const float u = static_cast<float>(acc) + w.g0_b[j];
-        const float sl = u / (1.0f + std::exp(-u)); // SiLU
-        logit += static_cast<double>(w.g2_w[j]) * sl;
-    }
-
-    const float router = static_cast<float>(logit);
-    base = z0;
-    vel = v0;
-    drum.resize(z0.size());
-
-    for (size_t i = 0; i < z0.size(); i++) {
-        drum[i] = z0[i] + delta[i];
-    }
-
-    return router;
+    out.vel = std::move(base.vel);
+    return out;
 }
 
 DrumProbs DrumNets::run(const float* feats, int T, bool all_models) const
@@ -1123,61 +985,37 @@ DrumProbs DrumNets::run(Exec& ex, const float* feats, int T0, bool all_models) c
     // the experts (always: the router needs them). On a GPU they run side by side, taking turns on the backend, so one
     // expert's host GRUs overlap the others' graphs. On the CPU backend the graphs use every thread and ggml's spinning
     // workers degrade badly next to busy threads: one after the other.
-    struct Out {
-        std::vector<float> base, drum, timp, vel;
-        float router = 0;
-    };
-
     const int n_ex = static_cast<int>(mExperts.size());
     const int side_by_side = mBe.isCpu() ? 1 : std::min(n_ex, mBe.threads());
     const int threads_each = mBe.threads() / side_by_side;
-    std::vector<Out> outs(n_ex);
-    parallelFor(n_ex, side_by_side, [&](int i) {
-        Out& o = outs[i];
-        o.router = expert(ex, *mExperts[i], feats, T, threads_each, o.base, o.drum, o.timp, o.vel);
-    });
+    std::vector<ExpertOut> outs(n_ex);
+    parallelFor(n_ex, side_by_side, [&](int i) { outs[i] = expert(ex, *mExperts[i], feats, T, threads_each); });
 
-    // probabilities(): sigmoid(base + (drum - base)), as during training, and the mean over the experts
-    const size_t nk = static_cast<size_t>(N) * K, nt = static_cast<size_t>(N) * KT;
-    std::vector<float> sd(nk, 0.0f), st(nt, 0.0f), sv(nk, 0.0f);
-
-    for (auto& o: outs) {
-        P.routers.push_back(static_cast<double>(sigmoid(o.router)));
-
-        for (size_t j = 0; j < nk; j++) {
-            sd[j] += sigmoid(o.base[j] + (o.drum[j] - o.base[j]));
-            sv[j] += sigmoid(o.vel[j]);
+    // probabilities(): the mean over the experts
+    P.drum.assign(static_cast<size_t>(N) * K, 0.0f);
+    P.timpani.assign(static_cast<size_t>(N) * KT, 0.0f);
+    P.vel.assign(static_cast<size_t>(N) * K, 0.0f);
+    auto addMean = [&](std::vector<float>& mean, const std::vector<float>& one) {
+        for (size_t j = 0; j < mean.size(); j++) {
+            mean[j] += one[j] / static_cast<float>(n_ex);
         }
+    };
 
-        for (size_t j = 0; j < nt; j++) {
-            st[j] += sigmoid(o.timp[j]);
-        }
+    for (const ExpertOut& o: outs) {
+        P.routers.push_back(static_cast<double>(o.router));
+        addMean(P.drum, o.drum);
+        addMean(P.timpani, o.timp);
+        addMean(P.vel, o.vel);
     }
 
     P.router = std::accumulate(P.routers.begin(), P.routers.end(), 0.0) / n_ex;
 
-    for (std::vector<float>* sum: {&sd, &st, &sv}) {
-        for (float& x: *sum) {
-            x /= static_cast<float>(n_ex);
-        }
-    }
-
-    P.drum.swap(sd);
-    P.timpani.swap(st);
-    P.vel.swap(sv);
-
     // the drum-kit model
     if (all_models || P.router < static_cast<double>(mThRouter)) {
-        const auto c = embed(ex, *mKit, feats, stride, T, T > mKitLongAbove);
-        std::vector<float> h, z, v;
-        trunk(ex, *mKit, c, N, mBe.threads(), h, z, v);
-        P.kit.resize(nk);
-        P.kit_vel.resize(nk);
-
-        for (size_t j = 0; j < nk; j++) {
-            P.kit[j] = sigmoid(z[j]);
-            P.kit_vel[j] = sigmoid(v[j]);
-        }
+        const auto c = embed(ex, *mKit, feats, stride, T, T > mKitLongAbove, mBe.threads());
+        Trunk kit = trunk(ex, *mKit, c, N, mBe.threads());
+        P.kit = std::move(kit.drum);
+        P.kit_vel = std::move(kit.vel);
     }
 
     return P;

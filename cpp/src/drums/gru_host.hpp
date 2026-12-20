@@ -43,10 +43,10 @@ private:
 };
 
 /**
- * DrumNet's BandGRU on the host (for the CPU backend, where its 20 unrolled steps would be ~700 graph nodes, each a
- * thread barrier): per frame, a bidirectional GRU (hidden m) across the F bands, then proj([h_fwd, h_rev, mean of the
- * outputs]) -> W values. Weights as the converter stores them for the graph version: <p>.bgru.hh{f,r}.w (3m, m),
- * .hh{f,r}.bn (m) (b_hr and b_hz are already in the input projections), .proj.w (W, 4m), .proj.b (W).
+ * DrumNet's BandGRU on the host (unrolled in a graph its 20 steps would be ~700 nodes, each a thread barrier on the
+ * CPU backend): per frame, a bidirectional GRU (hidden m) across the F bands, then proj([h_fwd, h_rev, mean of the
+ * outputs]) -> W values. Weights as the converter stores them: <p>.bgru.hh{f,r}.w (3m, m), .hh{f,r}.bn (m) (b_hr and
+ * b_hz are already in the input projections), .proj.w (W, 4m), .proj.b (W).
  */
 class DrumBandGru
 {
