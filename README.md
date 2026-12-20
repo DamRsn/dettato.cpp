@@ -109,6 +109,9 @@ is skipped when no requested fragment can match "drums"; `--no-drums` still
 takes precedence. An empty filter is a usage error. If no tracks match, that
 input fails without writing output and reports the available track names.
 
+Use `--drums-only` to run only the drum model. It skips the pitched models, so
+it is several times faster, and the output has the drum track alone.
+
 ## Using It From CMake
 
 ```cmake

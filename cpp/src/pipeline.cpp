@@ -411,7 +411,7 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
         }
 
         if (o.on_progress) {
-            o.on_progress({s, f, base + w * f});
+            o.on_progress({s, f, o.pitched ? base + w * f : f}); // without the pitched models Drums is the one stage
         }
 
         return !poll_cancel();
@@ -431,8 +431,6 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
 
     Transcription out;
     out.seconds = mono.size() / sample_rate;
-    const std::vector<float> x16 = resample(mono.data(), mono.size(), sample_rate, 16000.0, be->threads());
-    lap("resample to 16 kHz");
 
     struct DrumResult {
         std::vector<DrumHit> hits;
@@ -469,92 +467,98 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
         }
     };
 
-    // 1. the tuning check: a recording clearly off A440 is resampled onto it (pitch and time together); every
-    //    network then reads the retuned audio y, and the output times are mapped back by r
-    DTT_REQUIRE(Error::Cancelled, report(Stage::Transcribing, 0.0f), "cancelled");
+    if (o.pitched) {
+        const std::vector<float> x16 = resample(mono.data(), mono.size(), sample_rate, 16000.0, be->threads());
+        lap("resample to 16 kHz");
 
-    const Grouper::Retune rt = gr->retune(x16.data(), x16.size());
-    const std::vector<float>& y = rt.y;
-    lap("tuning check (+ retune)");
+        // 1. the tuning check: a recording clearly off A440 is resampled onto it (pitch and time together); every
+        //    network then reads the retuned audio y, and the output times are mapped back by r
+        DTT_REQUIRE(Error::Cancelled, report(Stage::Transcribing, 0.0f), "cancelled");
 
-    // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
-    //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the average over
-    //    the windows every 4 s, which the grouper's features read.
-    auto ev_sink = rep->makeSink();
-    auto gr_sink = gr->makeStoreSink();
-    FanOutSink fan({ev_sink.get(), gr_sink.get()});
+        const Grouper::Retune rt = gr->retune(x16.data(), x16.size());
+        const std::vector<float>& y = rt.y;
+        lap("tuning check (+ retune)");
 
-    Maps maps2;
-    Transcriber::RunOptions ro;
-    ro.hop_frac = 0.5;
-    ro.sink = &fan;
-    ro.tap_mask = (1u << TapSink::HIDDEN) | (1u << TapSink::STEM);
-    ro.sub_maps = &maps2;
-    ro.sub_step = 64000;
-    ro.progress = [&](float f) { return report(Stage::Transcribing, f); };
+        // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
+        //    repairer's, and the grouper's store, which keeps what the grouper reads from it; maps2 is the average over
+        //    the windows every 4 s, which the grouper's features read.
+        auto ev_sink = rep->makeSink();
+        auto gr_sink = gr->makeStoreSink();
+        FanOutSink fan({ev_sink.get(), gr_sink.get()});
 
-    const Maps maps = transcriber().run(y.data(), y.size(), ro);
-    lap("transcriber (one pass)");
-    start_drums();
+        Maps maps2;
+        Transcriber::RunOptions ro;
+        ro.hop_frac = 0.5;
+        ro.sink = &fan;
+        ro.tap_mask = (1u << TapSink::HIDDEN) | (1u << TapSink::STEM);
+        ro.sub_maps = &maps2;
+        ro.sub_step = 64000;
+        ro.progress = [&](float f) { return report(Stage::Transcribing, f); };
 
-    // 3. the evidence repairer (notes on y's time axis)
-    const auto tnotes = transcriber().notes(maps);
-    DTT_REQUIRE(Error::Cancelled, report(Stage::Repairing, 0.0f), "cancelled");
+        const Maps maps = transcriber().run(y.data(), y.size(), ro);
+        lap("transcriber (one pass)");
+        start_drums();
 
-    RepairInfo ri;
-    const auto repaired = rep->repair(maps, tnotes, *ev_sink, &ri);
-    ev_sink.reset();
-    lap("decode + evidence repairer");
-    out.notes_transcribed = ri.transcribed;
-    out.notes_dropped = ri.dropped;
-    out.notes_inserted = ri.inserted;
+        // 3. the evidence repairer (notes on y's time axis)
+        const auto tnotes = transcriber().notes(maps);
+        DTT_REQUIRE(Error::Cancelled, report(Stage::Repairing, 0.0f), "cancelled");
 
-    // 4. the grouper, from the store (it recomputes the few windows the store lacks for some note)
-    DTT_REQUIRE(Error::Cancelled, report(Stage::Grouping, 0.0f), "cancelled");
+        RepairInfo ri;
+        const auto repaired = rep->repair(maps, tnotes, *ev_sink, &ri);
+        ev_sink.reset();
+        lap("decode + evidence repairer");
+        out.notes_transcribed = ri.transcribed;
+        out.notes_dropped = ri.dropped;
+        out.notes_inserted = ri.inserted;
 
-    std::vector<std::array<double, 3>> notes3;
-    notes3.reserve(repaired.size());
+        // 4. the grouper, from the store (it recomputes the few windows the store lacks for some note)
+        DTT_REQUIRE(Error::Cancelled, report(Stage::Grouping, 0.0f), "cancelled");
 
-    for (const auto& r: repaired) {
-        notes3.push_back({r.onset, std::max(r.offset, r.onset + MIN_END_S), static_cast<double>(r.pitch)});
+        std::vector<std::array<double, 3>> notes3;
+        notes3.reserve(repaired.size());
+
+        for (const auto& r: repaired) {
+            notes3.push_back({r.onset, std::max(r.offset, r.onset + MIN_END_S), static_cast<double>(r.pitch)});
+        }
+
+        std::vector<GroupTrack> tracks;
+
+        if (!notes3.empty()) {
+            // the grouper's two halves take about the same time: its features (recomputing the windows the store lacks)
+            // and its network + decode
+            const GroupFeatures f =
+                gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, transcriber(), [&](float g) {
+                    return report(Stage::Grouping, 0.5f * g);
+                });
+
+            gr_sink.reset();
+            tr.reset(); // its last use
+            trimHeap(); // and the buffers of the pass
+            lap("grouper features (store)");
+            const GroupPredictions P =
+                gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
+            tracks = gr->tracks(f, gr->decode(f, P), rt.r);
+            gr->release();
+            lap("grouper network + decode");
+        }
+
+        tr.reset();
+        out.tuning_cents = rt.delta;
+        appendTracks(out, tracks);
     }
 
-    std::vector<GroupTrack> tracks;
-
-    if (!notes3.empty()) {
-        // the grouper's two halves take about the same time: its features (recomputing the windows the store lacks)
-        // and its network + decode
-        const GroupFeatures f =
-            gr->featuresFromStore(y.data(), y.size(), notes3, *gr_sink, maps2, transcriber(), [&](float g) {
-                return report(Stage::Grouping, 0.5f * g);
-            });
-
-        gr_sink.reset();
-        tr.reset(); // its last use
-        trimHeap(); // and the buffers of the pass
-        lap("grouper features (store)");
-        const GroupPredictions P =
-            gr->predict(y.data(), y.size(), f, [&](float g) { return report(Stage::Grouping, 0.5f + 0.5f * g); });
-        tracks = gr->tracks(f, gr->decode(f, P), rt.r);
-        gr->release();
-        lap("grouper network + decode");
-    }
-
-    tr.reset();
-    out.tuning_cents = rt.delta;
-    appendTracks(out, tracks);
-
-    // 5. drums (already running on a GPU)
+    // 5. drums (already running on a GPU, when the pitched models ran)
     if (want_drums) {
         DTT_REQUIRE(Error::Cancelled, report(Stage::Drums, 0.0f), "cancelled");
 
-        const DrumResult dres = drums_async.valid() ? drums_async.get() : run_drums();
+        const bool alongside = drums_async.valid(); // started after the transcriber's pass
+        const DrumResult dres = alongside ? drums_async.get() : run_drums();
 
-        if (timing) {
-            logMessage(LogLevel::Debug, format("(drums ran %.2f s%s)", dres.seconds, be_drums ? ", in parallel" : ""));
+        if (timing && alongside) {
+            logMessage(LogLevel::Debug, format("(drums ran %.2f s, in parallel)", dres.seconds));
         }
 
-        lap(be_drums ? "drums (waiting for)" : "drums");
+        lap(alongside ? "drums (waiting for)" : "drums");
         const auto& hits = dres.hits;
         out.drum_model = dres.info.model;
 

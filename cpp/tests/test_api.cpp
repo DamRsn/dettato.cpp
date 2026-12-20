@@ -337,6 +337,72 @@ TEST_CASE("a tone sequence comes out as its notes", "[model]")
     CHECK(hasNote(*r16, 72, 5.0));
 }
 
+TEST_CASE("a drums-only call gives the drum track of a full call and nothing else", "[model]")
+{
+    if (testModel() == nullptr) {
+        SKIP("DETTATO_TEST_MODEL is not set");
+    }
+
+    dtt::Pipeline& p = cpuPipeline();
+    const auto x = testSignal(44100.0);
+    const auto drumNotes = [](const dtt::Transcription& t) {
+        std::vector<dtt::Note> notes;
+
+        for (const dtt::Note& n: t.notes) {
+            if (t.tracks[n.track].is_drum) {
+                notes.push_back(n);
+            }
+        }
+
+        return notes;
+    };
+
+    const auto full = p.transcribe(x, 44100.0);
+    REQUIRE(full.has_value());
+
+    std::vector<dtt::Progress> progress;
+    dtt::TranscribeOptions o;
+    o.pitched = false;
+    o.on_progress = [&](const dtt::Progress& pr) { progress.push_back(pr); };
+    const auto drums = p.transcribe(x, 44100.0, o);
+    REQUIRE(drums.has_value());
+
+    // every track is the drum track, with the hits of the full call
+    CHECK(std::all_of(drums->tracks.begin(), drums->tracks.end(), [](const dtt::Track& t) { return t.is_drum; }));
+    CHECK(drums->drum_model == full->drum_model);
+    CHECK(drums->notes_transcribed == 0);
+    const auto want = drumNotes(*full), got = drumNotes(*drums);
+    REQUIRE(got.size() == drums->notes.size());
+    REQUIRE(got.size() == want.size());
+
+    for (size_t i = 0; i < got.size(); i++) {
+        CHECK(got[i].onset == want[i].onset);
+        CHECK(got[i].pitch == want[i].pitch);
+        CHECK(got[i].velocity == want[i].velocity);
+    }
+
+    // Drums is its one stage, from 0 to 1
+    REQUIRE(!progress.empty());
+    CHECK(std::all_of(
+        progress.begin(), progress.end(), [](const dtt::Progress& pr) { return pr.stage == dtt::Stage::Drums; }));
+    CHECK(progress.front().overall == 0.0f);
+    CHECK(progress.back().overall == 1.0f);
+
+    // neither model: an empty transcription; and no drums below 40 kHz
+    o.drums = false;
+    const auto none = p.transcribe(x, 44100.0, o);
+    REQUIRE(none.has_value());
+    CHECK(none->notes.empty());
+    CHECK(none->tracks.empty());
+    CHECK(none->seconds == 8.0);
+
+    o.drums = true;
+    const auto low = p.transcribe(testSignal(16000.0), 16000.0, o);
+    REQUIRE(low.has_value());
+    CHECK(low->notes.empty());
+    CHECK(low->drum_model.empty());
+}
+
 TEST_CASE("transcribe() checks its arguments and can be cancelled", "[model]")
 {
     if (testModel() == nullptr) {

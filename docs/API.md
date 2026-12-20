@@ -93,6 +93,10 @@ signal gives an empty transcription, not an error. It returns a `Transcription`:
 
 `TranscribeOptions`:
 
+- `pitched`: run the transcriber, the evidence repairer and the grouper, which give the pitched notes and their
+  instrument tracks. With `pitched = false` a call transcribes the drums only: it skips those three models, reports
+  the one stage `Drums`, and takes the drum model's time alone (2 s of the 12 s of a 4-min song on an RTX 5060).
+  `tuning_cents` and the repairer's counts are then 0. All four models are loaded either way.
 - `drums`: run the drum model. It reads the 7.8-20 kHz band, so it only runs when `sample_rate` is at least 40 kHz.
   Below that, there is no drum track.
 - `should_cancel`: returning true ends the call with `Error::Cancelled`. Polled between the stages, before every

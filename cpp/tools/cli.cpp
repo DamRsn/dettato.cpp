@@ -1,6 +1,7 @@
 //   dettato_cli MODEL.gguf IN.wav [IN2.wav ...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums]
-//               [--only NAME[,NAME...]] [--verbose] [--list-devices]
+//               [--drums-only] [--only NAME[,NAME...]] [--verbose] [--list-devices]
 //
+// --drums-only runs the drum model alone (no pitched notes), --no-drums everything but it.
 // --only keeps the tracks whose instrument name contains one of the names (case-insensitive), e.g. --only drums.
 // --verbose prints the library's log on stderr: the time of every stage, and why a device was passed over.
 //
@@ -51,7 +52,7 @@ int main(int argc, char** argv)
     std::vector<std::string> inputs;
     std::string model, out_dir = ".", device = "auto";
     int threads = 0;
-    bool drums = true, verbose = false;
+    bool drums = true, pitched = true, verbose = false;
 
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -64,6 +65,8 @@ int main(int argc, char** argv)
             threads = std::stoi(argv[++i]);
         } else if (a == "--no-drums") {
             drums = false;
+        } else if (a == "--drums-only") {
+            pitched = false;
         } else if (a == "--verbose") {
             verbose = true;
         } else if (a == "--only") {
@@ -120,7 +123,7 @@ int main(int argc, char** argv)
     if (model.empty() || inputs.empty()) {
         std::fprintf(stderr,
                      "usage: %s MODEL.gguf IN.wav [...] -o OUTDIR [--device auto|cpu|N] [--threads N] [--no-drums]\n"
-                     "       [--only NAME[,NAME...]] [--verbose] [--list-devices]\n",
+                     "       [--drums-only] [--only NAME[,NAME...]] [--verbose] [--list-devices]\n",
                      argv[0]);
         return 2;
     }
@@ -166,6 +169,7 @@ int main(int argc, char** argv)
             to.drums = drums && (only.empty() || std::any_of(only.begin(), only.end(), [](const std::string& o) {
                                      return std::string("drums").find(o) != std::string::npos;
                                  }));
+            to.pitched = pitched;
             const auto t = std::chrono::steady_clock::now();
             auto r = pipe->transcribe(a.samples, a.rate, to);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();

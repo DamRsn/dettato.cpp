@@ -74,6 +74,13 @@ struct Progress {
 };
 
 struct TranscribeOptions {
+    /**
+     * Run the transcriber, the evidence repairer and the grouper: the pitched notes, in their instrument tracks. With
+     * this off and drums on, a call transcribes the drums only, in a fraction of the time; Drums is then the one
+     * stage it reports.
+     */
+    bool pitched = true;
+
     /** Run the drum model. It only runs when the source rate is at least 40 kHz (it reads the 7.8-20 kHz band). */
     bool drums = true;
 
@@ -105,7 +112,7 @@ struct Transcription {
     std::vector<Track> tracks; // pitched tracks largest first, then the drum track if any
     std::vector<Note> notes; // sorted by (onset, track, pitch)
     double seconds = 0;
-    double tuning_cents = 0; // the recording's offset from A440
+    double tuning_cents = 0; // the recording's offset from A440 (not estimated without the pitched models: 0)
     std::string drum_model; // "drum-kit", "orchestral", or empty when the drums did not run
     int notes_transcribed = 0; // before the evidence repairer
     int notes_dropped = 0;
