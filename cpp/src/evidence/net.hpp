@@ -20,11 +20,11 @@ namespace dtt::ev
  * The repairer network (dettato/evidence/model.py Repairer) over one 8 s window of notes.
  *
  * The note features (NoteEmbed's Fourier features, context_features, grid_features, the embedding lookups and the
- * rotary cos / sin of the continuous positions) are computed on the host in float32 with torch's operation order; the
- * two MLPs, the 9 transformer blocks and the heads run as one ggml graph. A window of n notes runs padded to a bucket
- * of 64 tokens (padded keys masked); queries are processed in chunks of up to 512 so the score matrices stay small for
- * big windows. One graph is alive at a time and rebuilt when the bucket changes
- * (the caller runs windows grouped by bucket). The constructor checks that the backend can run the biggest.
+ * rotary cos / sin of the continuous positions) are computed on the host; the two MLPs, the 9 transformer blocks and
+ * the heads run as one ggml graph. A window of n notes runs padded to a bucket of 64 tokens (padded keys masked);
+ * queries are processed in chunks of up to 512 so the score matrices stay small for big windows. One graph is alive at
+ * a time and rebuilt when the bucket changes (the caller runs windows grouped by bucket). The constructor checks that
+ * the backend can run the biggest.
  */
 class RepairerNet
 {

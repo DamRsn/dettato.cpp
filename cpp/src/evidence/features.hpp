@@ -28,17 +28,8 @@ std::vector<NoteSpan> noteSpans(const std::vector<TranscribedNote>& notes, int T
 /** features.py map_evidence: (N, 31) row-major float32. */
 std::vector<float> mapEvidence(const Maps& maps, const std::vector<NoteSpan>& sp);
 
-/** numpy's float32 add.reduce over a contiguous run (pairwise summation, 8 accumulators, blocks of 128). */
-float npSumF32(const float* a, size_t n);
-
-/** np.log of a float32 as numpy computes it on x86 with AVX2 + FMA (its SIMD rational approximation, not libm). */
-float npLogF32(float x);
-
-/** features.py _std_q for one 368-vector, with numpy's float32 arithmetic: int8 steps of 1/32 and log(sd). */
+/** features.py _std_q for one 368-vector: its values standardised, in int8 steps of 1/32, and log(sd). */
 void stdQ(const float* x, int8_t* q, float* log_sd);
-
-/** float32 -> float16 (round to nearest even, as numpy's astype) -> float32. */
-float roundF16(float x);
 
 /** The gathered hidden vectors of every note (gather_hidden): at = H[A, L], mean = (cs[B] - cs[A]) / (B - A). */
 struct Gathered {
@@ -57,17 +48,11 @@ std::vector<float>
 struct InNote {
     int pitch;
     int vel; // 1..127
-    float on; // s, float32 of the onset rounded to 1e-4
-    float off; // s, float32 of max(offset rounded to 1e-4, on + 1e-3)
+    float on; // s, the onset rounded to 1e-4
+    float off; // s, max(offset rounded to 1e-4, on + 1e-3)
 };
 
 /** repair.py input_notes: the notes sorted by (onset, pitch) and that order (k = notes[order]). */
 void inputNotes(const std::vector<TranscribedNote>& notes, std::vector<InNote>& k, std::vector<int>& order);
-
-/** numpy's round(x, 4) of a float64: rint(x * 1e4) / 1e4. */
-double npRound4(double x);
-
-/** Python's round(x, 4): the float64 nearest to the decimal rounding of x's exact value. */
-double pyRound4(double x);
 
 } // namespace dtt::ev

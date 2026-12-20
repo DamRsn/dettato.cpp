@@ -4,13 +4,16 @@
 //                           [--maps DIR] [--skip-full] [--verbose]
 //
 // MODEL holds the "tr." and "ev." tensors (py/convert.py --stages transcriber,evidence). Sections:
-//   host     the host-side pieces on the reference's own inputs: _std_q / evidence assembly, input_notes, the windows,
-//            candidates from the reference logits, edits / apply from the reference candidates (all exact)
+//   host     the host-side pieces on the reference's own inputs: _std_q / evidence assembly (the int8 steps at most
+//            1 in 10,000 one step away), input_notes, the windows, candidates from the reference logits, edits /
+//            apply from the reference candidates (the same notes)
 //   model    the network on the reference batches: one window's host features and outputs, then every window's
 //            outputs and what candidates / apply make of them
 //   full     the C++ transcriber's pass with the evidence sink, then repair(): notes, evidence, repaired notes,
-//            against the f32-accumulation variant (exact on the CPU) and the package's float16 one (reported)
-// Exit status 0 when every check passes. --report: print the comparisons without failing on them (the GPU runs).
+//            against the f32-accumulation variant and the package's float16 one (reported)
+// The tensors are held to --tol (relative L2), what the stage decides to the reference's but for at most 1 in 200
+// (fewDiffer). Exit status 0 when every check passes. --report: print the comparisons without failing on them (the
+// GPU runs).
 // --verbose: also list the candidates, the evidence columns and the notes that differ.
 
 #include <algorithm>
@@ -53,6 +56,15 @@ void check(bool ok, const char* what)
     if (!ok) {
         std::printf("    ^ %s\n", what);
     }
+}
+
+/**
+ * The standard for what the stage decides (candidates, repaired notes): the same as the reference's but for at most 1
+ * in 200. A decision that sits on a threshold or between two bins goes either way with the last bits of the arithmetic.
+ */
+bool fewDiffer(size_t differing, size_t total)
+{
+    return differing * 200 <= total;
 }
 
 double relL2(const float* a, const double* ref, size_t n, double* max_abs = nullptr)
@@ -429,40 +441,44 @@ int main(int argc, char** argv)
         // ================================================================== host pieces on reference inputs
         std::printf("[host]\n");
         {
-            // _std_q + assembly from the reference map numbers and gathered vectors -> the reference evidence, exactly
+            // _std_q + assembly from the reference map numbers and gathered vectors -> the reference evidence: the map
+            // numbers and log-spreads within the tolerance, the int8 steps the same but for a few that are one step
+            // away (a value within rounding of a step boundary)
             for (const char* v: {"32", "16"}) {
                 Gathered g;
                 g.at = R.get(std::string("at") + v).f32();
                 g.mean = R.get(std::string("mean") + v).f32();
                 const auto ev = assembleEvidence(R.get("mapf").f32(), g);
                 const auto& ref = std::string(v) == "32" ? ev32 : ev16;
-                size_t bad_map = 0, bad_q = 0;
+                size_t one_step = 0, further = 0;
+                double num = 0, den = 0;
 
                 for (size_t i = 0; i < N; i++) {
                     for (int j = 0; j < N_EV; j++) {
-                        if (ev[i * N_EV + j] != static_cast<float>(ref.data[i * N_EV + j])) {
-                            if (bad_map + bad_q < 5) {
-                                std::printf("    note %zu column %d: ours %.9g ref %.9g\n",
-                                            i,
-                                            j,
-                                            ev[i * N_EV + j],
-                                            ref.data[i * N_EV + j]);
-                            }
+                        const double ours = ev[i * N_EV + j], theirs = ref.data[i * N_EV + j];
 
-                            (j < N_MAP ? bad_map : bad_q)++;
+                        if (j < N_MAP) {
+                            num += (ours - theirs) * (ours - theirs);
+                            den += theirs * theirs;
+                        } else if (ours != theirs) {
+                            (std::abs(ours - theirs) * Q <= 1.0 ? one_step : further)++;
                         }
                     }
                 }
 
-                std::printf("  evidence assembly (f%s)    map / log-spread numbers differing %zu of %zu, "
-                            "int8 steps differing %zu of %zu  %s\n",
-                            v,
-                            bad_map,
-                            N * N_MAP,
-                            bad_q,
-                            N * 2 * C_H,
-                            bad_map + bad_q == 0 ? "ok" : "FAIL");
-                check(bad_map + bad_q == 0, "_std_q / assembly not exact");
+                const double rel = std::sqrt(num / std::max(den, 1e-30));
+                const size_t steps = N * 2 * C_H;
+                const bool ok = rel <= g_tol && further == 0 && one_step * 10000 <= steps;
+                std::printf(
+                    "  evidence assembly (f%s)    map / log-spread numbers rel_l2 %.3e, int8 steps one step away "
+                    "%zu of %zu (at most 1 in 10,000), further away %zu  %s\n",
+                    v,
+                    rel,
+                    one_step,
+                    steps,
+                    further,
+                    ok ? "ok" : "FAIL");
+                check(ok, "_std_q / assembly");
             }
 
             // input_notes
@@ -547,7 +563,7 @@ int main(int argc, char** argv)
                             const bool don_differs = a.on != b.on;
                             const int nb = don_differs ? RepairerNet::N_DON : RepairerNet::N_DR,
                                       h = don_differs ? 10 : 3;
-                            softmaxRow(o + (don_differs ? 1 : 1 + RepairerNet::N_DON), nb, pr.data());
+                            softmaxWeights(o + (don_differs ? 1 : 1 + RepairerNet::N_DON), nb, pr.data());
                             const int ours_b = boxArgmax(pr.data(), nb, h);
                             std::printf(
                                 "    %s window %zu note %d: ours on %.7f off %.7f, ref on %.7f off %.7f; box sums:",
@@ -589,8 +605,8 @@ int main(int argc, char** argv)
                             kd,
                             id,
                             smax,
-                            kd + id == 0 ? "ok" : "FAIL");
-                check(kd + id == 0, "candidates from reference logits");
+                            fewDiffer(kd + id, tot) ? "ok" : "FAIL");
+                check(fewDiffer(kd + id, tot), "candidates from reference logits");
 
                 // edits arrays from the reference candidates
                 const auto pk = R.get(std::string(v) + "_edit_pk"), eon = R.get(std::string(v) + "_edit_on"),
@@ -621,7 +637,7 @@ int main(int argc, char** argv)
                 const auto out2 = applyEdits(kref, e_ours, keep_th, insert_th, &info);
                 const size_t bad2 =
                     compareRepaired(out2, info, R, v, (std::string("apply (") + v + " logits)").c_str());
-                check(bad2 == 0, "apply from candidates of the reference logits");
+                check(fewDiffer(bad2, out2.size()), "apply from candidates of the reference logits");
             }
 
             // what the float16 accumulation changes in Python itself:
@@ -818,12 +834,12 @@ int main(int argc, char** argv)
                             kd,
                             id,
                             smax,
-                            kd + id == 0 ? "ok" : "DIFFER");
-                check(kd + id == 0, "candidates from our logits");
+                            fewDiffer(kd + id, tot) ? "ok" : "FAIL");
+                check(fewDiffer(kd + id, tot), "candidates from our logits");
                 RepairInfo info;
                 const auto out = applyEdits(kref, e, keep_th, insert_th, &info);
                 const size_t bad = compareRepaired(out, info, R, v, (v + ": repaired (its evidence)").c_str());
-                check(bad == 0, "repaired notes from the reference evidence");
+                check(fewDiffer(bad, out.size()), "repaired notes from the reference evidence");
             }
         }
 
@@ -895,8 +911,8 @@ int main(int argc, char** argv)
                     std::printf("  spans / input notes        spans differing %zu, input notes differing %zu  %s\n",
                                 sbad,
                                 kbad,
-                                sbad + kbad == 0 ? "ok" : "DIFFER");
-                    check(sbad + kbad == 0, "spans / input notes");
+                                fewDiffer(sbad + kbad, N) ? "ok" : "FAIL");
+                    check(fewDiffer(sbad + kbad, N), "spans / input notes");
                 }
 
                 const auto mfe = mapEvidence(maps, sp);
@@ -1103,7 +1119,7 @@ int main(int argc, char** argv)
             std::printf("  repair(): %.3f s\n", now_s() - t0);
 
             const size_t b32 = compareRepaired(out, info, R, "f32", "repaired vs f32 variant");
-            check(b32 == 0, "repaired notes vs the f32-accumulation reference");
+            check(fewDiffer(b32, out.size()), "repaired notes vs the f32-accumulation reference");
             compareRepaired(out, info, R, "f16", "repaired vs f16 (package)");
         }
     } catch (const std::exception& e) {

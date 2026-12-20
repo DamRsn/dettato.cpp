@@ -1,19 +1,13 @@
 #include "evidence/repair.hpp"
-#include "cpu_features.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <limits>
 #include <map>
 #include <numeric>
 
 #include "common.hpp"
 #include "evidence/net.hpp"
-
-#if defined(__clang__)
-#pragma STDC FP_CONTRACT OFF
-#endif
+#include "numeric.hpp"
 
 namespace dtt::ev
 {
@@ -23,139 +17,18 @@ namespace
     constexpr float L_WIN = 8.0f;
     constexpr double DEDUP_S = 0.03;
 
-    /** torch.sigmoid's scalar path (libm exp). */
-    float sigmoidScalar(float x)
+    int argmax(const float* x, int n)
     {
-        return 1.0f / (1.0f + std::exp(-x));
-    }
-
-    /** torch.sigmoid's vector path (SLEEF exp). */
-    float sigmoidVec(float x)
-    {
-        return 1.0f / (1.0f + sleefExpF(-x));
-    }
-
-    int argmaxRow(const float* x, int n)
-    {
-        int b = 0;
-
-        for (int i = 1; i < n; i++) {
-            if (x[i] > x[b]) {
-                b = i;
-            }
-        }
-
-        return b;
+        return static_cast<int>(std::max_element(x, x + n) - x);
     }
 } // namespace
 
-// sleef src/libm/sleefsimdsp.c xexpf with vmla = fused multiply-add (helperavx2.h); constants cast from the same
-// literals. FMA(x, y, z) must be a correctly rounded fused multiply-add:
-// a hardware instruction or std::fma give identical results.
-#define DTT_SLEEF_EXPF_BODY(FMA)                                                                                       \
-    const int q = static_cast<int>(                                                                                    \
-        std::nearbyint(d * static_cast<float>(1.442695040888963407359924681001892137426645954152985934135449406931))); \
-    float s = FMA(static_cast<float>(q), -0.693145751953125f, d);                                                      \
-    s = FMA(static_cast<float>(q), -1.428606765330187045e-06f, s);                                                     \
-    float u = static_cast<float>(0.000198527617612853646278381);                                                       \
-    u = FMA(u, s, static_cast<float>(0.00139304355252534151077271));                                                   \
-    u = FMA(u, s, static_cast<float>(0.00833336077630519866943359));                                                   \
-    u = FMA(u, s, static_cast<float>(0.0416664853692054748535156));                                                    \
-    u = FMA(u, s, static_cast<float>(0.166666671633720397949219));                                                     \
-    u = FMA(u, s, 0.5f);                                                                                               \
-    const float s2 = s * s;                                                                                            \
-    u = 1.0f + FMA(s2, u, s);                                                                                          \
-    uint32_t b1 = static_cast<uint32_t>((q >> 1) + 0x7f) << 23, b2 = static_cast<uint32_t>(q - (q >> 1) + 0x7f) << 23; \
-    float p1, p2;                                                                                                      \
-    std::memcpy(&p1, &b1, 4);                                                                                          \
-    std::memcpy(&p2, &b2, 4);                                                                                          \
-    u = u * p1 * p2;                                                                                                   \
-    if (d < -104.0f) {                                                                                                 \
-        u = 0.0f;                                                                                                      \
-    }                                                                                                                  \
-    if (100.0f < d) {                                                                                                  \
-        u = std::numeric_limits<float>::infinity();                                                                    \
-    }                                                                                                                  \
-    return u;
-
-namespace
+void softmaxWeights(const float* x, int n, float* out)
 {
-    float sleefExpSoft(float d) {DTT_SLEEF_EXPF_BODY(std::fma)}
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(__FMA__)
-#define DTT_FMA_DISPATCH 1
-    // the library is built for baseline x86-64, where std::fma is a slow libm call (~50 M of them per song): a hardware
-    // FMA version, picked at run time
-    __attribute__((target("fma"))) float sleefExpHw(float d)
-    {
-        DTT_SLEEF_EXPF_BODY(__builtin_fmaf)
-    }
-#endif
-} // namespace
-
-float sleefExpF(float d)
-{
-#if defined(DTT_FMA_DISPATCH)
-    static const bool hw = cpu::hasFma();
-    return hw ? sleefExpHw(d) : sleefExpSoft(d);
-#else
-    return sleefExpSoft(d);
-#endif
-}
-
-void softmaxRow(const float* x, int n, float* out)
-{
-    float mx = x[0];
-
-    for (int i = 1; i < n; i++) {
-        mx = std::max(mx, x[i]);
-    }
+    const float mx = *std::max_element(x, x + n);
 
     for (int i = 0; i < n; i++) {
-        out[i] = sleefExpF(x[i] - mx);
-    }
-
-    // vec::reduce_all with 8 lanes: lane sums, the partial tail into the first lanes,
-    // then (l0+l4 + l2+l6) + (l1+l5 + l3+l7)
-    float s;
-
-    if (n < 8) {
-        s = out[0];
-
-        for (int i = 1; i < n; i++) {
-            s += out[i];
-        }
-    } else {
-        float acc[8];
-
-        for (int j = 0; j < 8; j++) {
-            acc[j] = out[j];
-        }
-
-        int d = 8;
-
-        for (; d < n - (n % 8); d += 8) {
-            for (int j = 0; j < 8; j++) {
-                acc[j] += out[d + j];
-            }
-        }
-
-        for (int j = 0; j < n - d; j++) {
-            acc[j] += out[d + j];
-        }
-
-        float b[4];
-
-        for (int j = 0; j < 4; j++) {
-            b[j] = acc[j] + acc[j + 4];
-        }
-
-        s = (b[0] + b[2]) + (b[1] + b[3]);
-    }
-
-    const float r = 1.0f / s;
-
-    for (int i = 0; i < n; i++) {
-        out[i] *= r;
+        out[i] = std::exp(x[i] - mx);
     }
 }
 
@@ -165,11 +38,7 @@ int boxArgmax(const float* p, int n, int h)
     float bv = 0.0f;
 
     for (int i = 0; i < n; i++) {
-        float s = 0.0f;
-
-        for (int j = std::max(0, i - h); j <= std::min(n - 1, i + h); j++) {
-            s += p[j];
-        }
+        const float s = std::accumulate(p + std::max(0, i - h), p + std::min(n - 1, i + h) + 1, 0.0f);
 
         if (i == 0 || s > bv) {
             bv = s;
@@ -189,64 +58,44 @@ void candidates(const float* logits,
                 std::vector<Cand>& out)
 {
     const std::vector<float>&dur_cent = net.durCent(), &dur_W = net.durW(), &dr_exp = net.drExp();
-
-    // torch.sigmoid of the contiguous (1, n) keep logits runs vectorised (SLEEF exp) over 16-element blocks and scalar
-    // (libm) on the n % 16 left; the insertion probabilities are a strided view, so all scalar
-    const int n_vec = n / 16 * 16;
     using N = RepairerNet;
     constexpr float DON_STEP = 0.005f, DON_MAX = 0.5f, INS_T_STEP = 0.01f, INS_T_MIN = -1.0f;
     constexpr int INS_P_MAX = 24;
     const int ND = N::N_DUR;
     out.assign(static_cast<size_t>(n) * (1 + N::N_SLOT), Cand {});
     std::vector<float> p(N::N_INS_T), wd(ND);
-    std::vector<std::vector<int>> wcols(ND);
-
-    for (int a = 0; a < ND; a++) {
-        for (int j = 0; j < ND; j++) {
-            DTT_CHECK_MODEL(dur_W[static_cast<size_t>(a) * ND + j] == 0.0f
-                                || dur_W[static_cast<size_t>(a) * ND + j] == 1.0f,
-                            "dur_W not 0/1");
-
-            if (dur_W[static_cast<size_t>(a) * ND + j] != 0.0f) {
-                wcols[j].push_back(a);
-            }
-        }
-    }
 
     for (int i = 0; i < n; i++) {
         const float* o = logits + static_cast<size_t>(i) * N::N_OUT;
 
         // the kept note: P(keep), the onset correction (box of +-50 ms), the duration ratio (box of +-3 bins)
-        const float pk = i < n_vec ? sigmoidVec(o[0]) : sigmoidScalar(o[0]);
-        softmaxRow(o + 1, N::N_DON, p.data());
+        const float pk = sigmoid(o[0]);
+        softmaxWeights(o + 1, N::N_DON, p.data());
         const int don_b = boxArgmax(p.data(), N::N_DON, 10);
-        softmaxRow(o + 1 + N::N_DON, N::N_DR, p.data());
+        softmaxWeights(o + 1 + N::N_DON, N::N_DR, p.data());
         const int rb = boxArgmax(p.data(), N::N_DR, 3);
-        const float dur_k = std::max(dur[i], 1e-4f) * dr_exp[rb]; // torch.exp(rb * DR_STEP - DR_MAX)
+        const float dur_k = std::max(dur[i], 1e-4f) * dr_exp[rb]; // exp(rb * DR_STEP - DR_MAX)
         const float on_k = on[i] + (static_cast<float>(don_b) * DON_STEP - DON_MAX);
         out[i] = {pitch[i], on_k, on_k + dur_k, pk, 0};
 
         for (int s = 0; s < N::N_SLOT; s++) {
             const float* ins = o + 1 + N::N_DON + N::N_DR + s * N::N_INS;
-            const float pe = sigmoidScalar(ins[0]);
-            const int ip = argmaxRow(ins + 1, N::N_INS_P) - INS_P_MAX;
-            softmaxRow(ins + 1 + N::N_INS_P, N::N_INS_T, p.data());
+            const float pe = sigmoid(ins[0]);
+            const int ip = argmax(ins + 1, N::N_INS_P) - INS_P_MAX;
+            softmaxWeights(ins + 1 + N::N_INS_P, N::N_INS_T, p.data());
             const int it = boxArgmax(p.data(), N::N_INS_T, 5);
 
-            // (softmax @ W).argmax: W[i][j] in {0, 1}, accumulated over i in order (sgemm's single-accumulator order)
-            softmaxRow(ins + 1 + N::N_INS_P + N::N_INS_T, ND, p.data());
+            // the duration: the largest of softmax @ dur_W
+            softmaxWeights(ins + 1 + N::N_INS_P + N::N_INS_T, ND, p.data());
+            std::fill(wd.begin(), wd.end(), 0.0f);
 
-            for (int j = 0; j < ND; j++) {
-                float acc = 0.0f;
-
-                for (int a: wcols[j]) { // the rows with W[a][j] = 1, ascending: p[a] * 1 added in sgemm's order
-                    acc += p[a];
+            for (int a = 0; a < ND; a++) {
+                for (int j = 0; j < ND; j++) {
+                    wd[j] += p[a] * dur_W[static_cast<size_t>(a) * ND + j];
                 }
-
-                wd[j] = acc;
             }
 
-            const int idd = argmaxRow(wd.data(), ND);
+            const int idd = argmax(wd.data(), ND);
             const float on_i = on[i] + (static_cast<float>(it) * INS_T_STEP + INS_T_MIN);
             const float dur_i = dur_cent[idd];
             out[static_cast<size_t>(n) + 2 * i + s] = {std::clamp(pitch[i] + ip, 0, 127), on_i, on_i + dur_i, pe, 1};
@@ -307,7 +156,6 @@ void addEdits(const WindowSpan& w, const std::vector<Cand>& c, Edits& e)
         const bool ok = x.on >= 0.0f && x.on < L_WIN; // a note whose corrected onset leaves the window is dropped
         e.pk[w.lo + j] = ok ? static_cast<double>(x.score) : -1.0;
 
-        // float32 + np.float64 -> float64 (numpy 2)
         e.on_r[w.lo + j] = static_cast<double>(x.on) + w.t0;
         e.off_r[w.lo + j] = static_cast<double>(x.off) + w.t0;
     }
@@ -473,7 +321,8 @@ std::vector<RepairedNote>
 
     for (int q: sel) {
         const Row& r = c[q];
-        out.push_back({pyRound4(r.on), pyRound4(std::max(r.off, r.on + 0.01)), r.pitch, r.kind == 1, r.score});
+        out.push_back(
+            {roundDecimals(r.on, 4), roundDecimals(std::max(r.off, r.on + 0.01), 4), r.pitch, r.kind == 1, r.score});
     }
 
     if (info != nullptr) {

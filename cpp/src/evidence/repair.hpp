@@ -53,14 +53,10 @@ void addEdits(const WindowSpan& w, const std::vector<Cand>& c, Edits& e);
 std::vector<RepairedNote>
     applyEdits(const std::vector<InNote>& k, const Edits& e, double keep_th, double insert_th, RepairInfo* info);
 
-/** SLEEF's expf (u10, the AVX2 + FMA build torch uses for Vectorized<float>::exp), in scalar code. */
-float sleefExpF(float d);
+/** exp(x - max(x)): the softmax of a row without its normalisation, which no argmax needs. */
+void softmaxWeights(const float* x, int n, float* out);
 
-/** torch.softmax over a float32 row on the CPU: max, SLEEF exp(x - max), the 8-lane AVX2 sum, times 1 / sum. */
-void softmaxRow(const float* x, int n, float* out);
-
-/** model.py _box_argmax: argmax of the zero-padded box sum of half-width h (summed in order, float32);
- *  first maximum. */
+/** model.py _box_argmax: the first maximum of the zero-padded box sum of half-width h. */
 int boxArgmax(const float* p, int n, int h);
 
 } // namespace dtt::ev

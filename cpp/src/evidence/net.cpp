@@ -12,10 +12,6 @@
 #include "graph.hpp"
 #include "model_file.hpp"
 
-#if defined(__clang__)
-#pragma STDC FP_CONTRACT OFF
-#endif
-
 namespace dtt::ev
 {
 
@@ -23,65 +19,9 @@ namespace
 {
     constexpr float RMS_EPS = 1e-6f;
 
-    // `2 * math.pi * x` with x a float32 tensor: the Python product 2 * math.pi, cast to float32 by the tensor op
     constexpr float TWO_PI_F = static_cast<float>(2.0 * 3.141592653589793);
     constexpr const char* NAME = "the evidence repairer"; // in error messages
     constexpr int MAX_NODES = 8192;
-
-    int ceilLog2(int64_t x)
-    {
-        if (x <= 2) {
-            return 1;
-        }
-
-        int b = 0;
-        uint64_t v = static_cast<uint64_t>(x) - 1;
-
-        while (v) {
-            b++;
-            v >>= 1;
-        }
-
-        return b;
-    }
-
-    /**
-     * torch's float32 sum over a strided dimension (ATen cascade_sum / multi_row_sum: 4 levels of partial sums,
-     * combined every 16 elements), the order torch.sum(dim) uses on the CPU.
-     */
-    float torchSum(const float* x, int64_t stride, int64_t size)
-    {
-        constexpr int levels = 4;
-        const int64_t power = std::max<int64_t>(4, ceilLog2(size) / levels);
-        const int64_t step = int64_t {1} << power, mask = step - 1;
-        float acc[levels] = {0.0f, 0.0f, 0.0f, 0.0f};
-        int64_t i = 0;
-
-        for (; i + step <= size;) {
-            for (int64_t j = 0; j < step; ++j, ++i) {
-                acc[0] += x[i * stride];
-            }
-
-            for (int j = 1; j < levels; ++j) {
-                acc[j] += acc[j - 1];
-                acc[j - 1] = 0.0f;
-
-                if ((i & (mask << (j * power))) != 0) {
-                    break;
-                }
-            }
-        }
-
-        for (; i < size; ++i) {
-            acc[0] += x[i * stride];
-        }
-
-        for (int j = 1; j < levels; ++j) {
-            acc[0] += acc[j];
-        }
-
-        return acc[0];
-    }
 
     float signf(float x)
     {
@@ -221,7 +161,7 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
             near += adt < 0.25f;
 
             if (dt <= 0.0f) {
-                if (-dt < prev) { // torch.min: the first index of the minimum
+                if (-dt < prev) { // the first of equal neighbours
                     prev = -dt;
                     prev_j = j;
                 }
@@ -263,8 +203,13 @@ void RepairerNet::contFeatures(int n, const float* on, const float* dur, const i
     const float nn = static_cast<float>(std::max(n, 1));
 
     for (int k = 0; k < K; k++) {
-        const float zr = torchSum(cs.data() + k, K, n);
-        const float zi = torchSum(sn.data() + k, K, n);
+        float zr = 0.0f, zi = 0.0f;
+
+        for (int i = 0; i < n; i++) {
+            zr += cs[static_cast<size_t>(i) * K + k];
+            zi += sn[static_cast<size_t>(i) * K + k];
+        }
+
         R[k] = std::sqrt(zr * zr + zi * zi) / nn;
         phase[k] = std::atan2(zi, zr);
         Rm[k] = R[k];
@@ -411,7 +356,7 @@ void RepairerNet::run(int n,
     mInMask.assign(static_cast<size_t>(Np) * Qc, 0.0f);
 
     for (int i = 0; i < n; i++) {
-        // inst(0) + pitch(p) + vel(v // 8), summed in that order
+        // inst(0) + pitch(p) + vel(v // 8)
         DTT_CHECK(pitch[i] >= 0 && pitch[i] < 128 && vel[i] >= 0 && vel[i] < 128,
                   "note %d: pitch %d vel %d",
                   i,
