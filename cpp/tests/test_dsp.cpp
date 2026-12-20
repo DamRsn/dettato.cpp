@@ -104,7 +104,7 @@ TEST_CASE("PowerStft matches a direct DFT (torch.stft, center=True, zero padding
     dtt::PowerStft stft(n_fft, hop, win);
     REQUIRE(stft.bins() == n_fft / 2 + 1);
     std::vector<float> out(static_cast<size_t>(frames) * stft.bins());
-    stft.compute(x.data(), x.size(), frames, out.data());
+    stft.compute(x.data(), x.size(), 0, frames, out.data());
 
     double num = 0, den = 0;
 
@@ -127,12 +127,15 @@ TEST_CASE("PowerStft matches a direct DFT (torch.stft, center=True, zero padding
 
     CHECK(std::sqrt(num / den) < 1e-5);
 
-    std::vector<float> mag(out.size());
-    stft.computeMagnitude(x.data(), x.size(), frames, mag.data());
+    // a block of later frames on its own
+    const size_t nb = static_cast<size_t>(stft.bins());
+    std::vector<float> part(3 * nb);
+    stft.compute(x.data(), x.size(), 5, 3, part.data());
+    CHECK(std::equal(part.begin(), part.end(), out.begin() + 5 * nb));
 
-    for (size_t i = 0; i < out.size(); i++) {
-        const double want = out[i];
-        REQUIRE_THAT(static_cast<double>(mag[i]) * mag[i],
-                     Catch::Matchers::WithinRel(want, 1e-4) || Catch::Matchers::WithinAbs(want, 1e-6));
-    }
+    // not centred, frame t starts at sample t * hop: where the centred frame t + n_fft / 2 / hop starts
+    const dtt::PowerStft plain(n_fft, hop, win, false);
+    std::vector<float> one(nb);
+    plain.compute(x.data(), x.size(), 2, 1, one.data());
+    CHECK(std::equal(one.begin(), one.end(), out.begin() + (2 + n_fft / 2 / hop) * nb));
 }

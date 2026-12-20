@@ -6,29 +6,26 @@
 namespace dtt
 {
 
-/**
- * Power spectrum frames, as torch.stft(x, n_fft, hop, window=win, center=True, pad_mode="constant") |.|^2 computes
- * them: frame t is centred on sample t * hop, with zeros outside the signal.
- */
+/** Power spectra of windowed frames of a signal. */
 class PowerStft
 {
 public:
-    PowerStft(int n_fft, int hop, std::vector<float> window);
+    /**
+     * centred: frame t is centred on sample t * hop, with zeros outside the signal (torch.stft with center=True,
+     * pad_mode="constant"). Otherwise it starts at sample t * hop.
+     */
+    PowerStft(int n_fft, int hop, std::vector<float> window, bool centred = true);
 
     int bins() const { return mNfft / 2 + 1; }
 
-    /** out: n_frames rows of bins() floats. */
-    void compute(const float* x, size_t n, int n_frames, float* out) const;
-
-    /** Magnitude instead of power (|X|, as torch .abs()). */
-    void computeMagnitude(const float* x, size_t n, int n_frames, float* out) const;
+    /** |X|^2 of the frames [first, first + count): count rows of bins() floats. */
+    void compute(const float* x, size_t n, int first, int count, float* out) const;
 
 private:
-    void transform(const float* x, size_t n, int n_frames, float* out, bool power) const;
-
     int mNfft;
     int mHop;
     std::vector<float> mWindow;
+    bool mCentred;
 };
 
 } // namespace dtt

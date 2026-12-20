@@ -12,8 +12,7 @@ constexpr double MIN_STRENGTH = 0.12; // ... and consistent enough (resultant le
 /**
  * grouper/retune.py tuning(): offset from A440 in cents [-50, 50) and strength [0, 1]. Harmonic salience of the
  * square-root magnitude STFT (8192 points, hop 1024) on a 5-cent grid, per-frame peaks above half the frame maximum,
- * parabolically refined, weighted circular mean modulo 100 c. float32 where numpy is float32,
- * float64 where it is float64.
+ * parabolically refined, weighted circular mean modulo 100 c.
  */
 void tuning(const float* y, size_t n, double& cents, double& strength);
 

@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "dsp/stft.hpp"
 
 namespace dtt
 {
@@ -13,8 +16,7 @@ class ModelFile;
  * The drum model's input features (dettato/drums/features.py), on the CPU: 44.1 kHz mono -> (T, 280) log-power bands at
  * 100 fps, [lo 128 | hi 32 | cq 120], rounded through float16 as features() returns them.
  *
- *   level   x = x44 * gain (normalise()), gain bringing the float64 RMS to -18 dBFS (numpy's pairwise sum, float32
- *           product)
+ *   level   x = x44 * gain (normalise()), gain bringing the RMS to -18 dBFS
  *   x16     x resampled to 16 kHz by the caller (DrumTranscriber: dtt::resample standing in for soxr HQ)
  *   lo      log(mel(|STFT 512 @16k, hop 160|^2) + 1e-5), 128 Slaney mel bands 20 Hz - 7.8 kHz
  *   hi      the same of x, STFT 1411 @44.1k hop 441, 32 mel bands 7.8 - 20 kHz
@@ -31,10 +33,10 @@ public:
     explicit DrumFeatures(const ModelFile& mf, const std::string& prefix = "dr");
     ~DrumFeatures();
 
-    /** level_gain: 10^(-18/20) / (rms + 1e-9), rms in float64 with numpy's summation order. */
+    /** level_gain: 10^(-18/20) / (rms + 1e-9). */
     static double levelGain(const float* x, size_t n);
 
-    /** x44 * levelGain(x44, n), the product in float32 as numpy does it. */
+    /** x44 * levelGain(x44, n). */
     static std::vector<float> normalise(const float* x44, size_t n);
 
     /**
@@ -48,8 +50,8 @@ public:
     int bands() const { return mLo.bands + mHi.bands + mCq.bands; }
 
     struct Spec {
-        int n_fft = 0, hop = 0, bands = 0;
-        std::vector<float> window;
+        std::unique_ptr<PowerStft> stft;
+        int hop = 0, bands = 0;
         std::vector<int> start, len; // each band's nonzero bins
         std::vector<size_t> off;
         std::vector<float> w;

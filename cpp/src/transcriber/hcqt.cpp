@@ -85,7 +85,7 @@ void Hcqt::compute(const float* x, size_t n, float* out, float* p_out) const
     const float pad = static_cast<float>(std::log(static_cast<double>(mLogEps)));
 
     std::vector<float> pw(static_cast<size_t>(T) * mStft->bins());
-    mStft->compute(x, n, T, pw.data());
+    mStft->compute(x, n, 0, T, pw.data());
 
     // lf[t][b] = log(fb @ p + eps) on the extended axis
     std::vector<float> lf(static_cast<size_t>(T) * NE);
@@ -124,7 +124,7 @@ void Hcqt::compute(const float* x, size_t n, float* out, float* p_out) const
 
     for (const Extra& e: mExtra) {
         std::vector<float> px(static_cast<size_t>(T) * e.stft->bins());
-        e.stft->compute(x, n, T, px.data());
+        e.stft->compute(x, n, 0, T, px.data());
         float* o = out + ch * static_cast<size_t>(T) * F;
 
         for (int t = 0; t < T; t++) {

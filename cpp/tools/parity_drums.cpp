@@ -368,9 +368,9 @@ int main(int argc, char** argv)
             const double gain = DrumFeatures::levelGain(x44.data(), x44.size());
             const double gref = npy::load(dir + "/gain.npy").data[0];
             const double gd = std::abs(gain - gref) / gref;
-            g_fail += gd <= 1e-15 ? 0 : 1;
+            g_fail += gd <= g_tol ? 0 : 1;
             std::printf(
-                "  %-18s ours %.17g ref %.17g (rel %.2e)  %s\n", "gain", gain, gref, gd, gd <= 1e-15 ? "ok" : "FAIL");
+                "  %-18s ours %.17g ref %.17g (rel %.2e)  %s\n", "gain", gain, gref, gd, gd <= g_tol ? "ok" : "FAIL");
 
             const auto x = DrumFeatures::normalise(x44.data(), x44.size());
             int T = 0;
