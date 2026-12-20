@@ -20,7 +20,7 @@ Transcriber::Transcriber(
     , mThreads(be.threads())
     , mTaps(taps)
 {
-    mHop = 0.01 * 2; // model.hop_out = 0.01 * t_stride, bit for bit
+    mHop = 0.01 * 2; // model.hop_out = 0.01 * t_stride
     const int frames10 = static_cast<int>(std::lround(WIN_S * SR)) / Hcqt::HOP;
     mNet = std::make_unique<LaneNet>(mf, be, batch, frames10, taps, attention);
     mParams.on_th = mf.f32("tr.th.on_th");

@@ -117,11 +117,6 @@ if(MSVC)
 else()
     target_compile_options(dettato_ggml PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()
-# No floating-point contraction (GCC's default in ISO mode, Clang's is "on"): the host code reproduces numpy / scipy /
-# torch arithmetic, and every fused multiply-add it wants is an explicit std::fma.
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(dettato_ggml PRIVATE -ffp-contract=off)
-endif()
 
 if(DETTATO_BUILD_TOOLS)
     add_subdirectory(tools)

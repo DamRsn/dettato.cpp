@@ -2,7 +2,8 @@
 
 How the networks are mapped onto ggml v1.0.0, for anyone changing a graph. The code is in `cpp/src/<stage>/`; shared
 pieces are `backend.hpp` (device and thread setup), `model_file.hpp` (the GGUF), `graph.hpp` (`StaticGraph`, `linear`,
-`readTensor`), `common.hpp` (`Failure`, the checks that throw it) and `dsp/` (STFT, resampler).
+`readTensor`), `common.hpp` (`Failure`, the checks that throw it), `numeric.hpp` (sigmoid, rounding) and `dsp/` (STFT,
+resampler).
 
 ## Layout
 
@@ -60,14 +61,23 @@ through `TapSink`s as the windows stream past, instead of a whole-song tensor:
   them with the reference's). For the few notes the store kept nothing for (notes the repairer inserted far from any
   candidate), it recomputes those windows.
 
-## Host arithmetic that reproduces numpy / scipy / torch
+## Host code
 
-The decode stages are discrete, so the host code reproduces the Python package's arithmetic, not only its maths: numpy's
-pairwise float32 sums, scipy's average-linkage clustering and `fcluster`, the Hungarian matching of
-`linear_sum_assignment`, numpy's sort orders for ties, Cephes' `erf`, SLEEF's `expf` as torch uses it. Floating-point
-contraction is off for the library (explicit `std::fma` where the reference fuses). The grouper's PCEN is computed
-exactly; the package computes it with an FFT convolution whose round-off is large next to silence, the one deliberate
-difference (`docs/PARITY.md`).
+What does not run in a graph is plain C++ on the standard library: `std::exp`, `std::erf`, `std::stable_sort`, sums in
+double. It follows the Python package's maths, not its arithmetic: the results agree with the package within a
+tolerance (`docs/PARITY.md`), not bit for bit. A few things worth knowing:
+
+- The grouper's decode (`grouper/decode.cpp`) is the package's `decode.py` step by step. Its two clusterings, the
+  average linkage of a window's notes and the merging of the tracklets, share one routine (`agglomerate`) that merges
+  the two closest clusters until none are close enough. The matching of a window's clusters with the tracks so far is
+  a port of SciPy's `linear_sum_assignment` (credited in `NOTICE`).
+- Where the package keeps an array as float16, the value is rounded through float16 here too (`roundToHalf` in
+  `numeric.hpp`, on ggml's conversions): the networks were trained on those values. Its float16 *accumulations* are not
+  followed: the taps the grouper reads are averaged in float32 and stored as float16.
+- The grouper's PCEN is computed exactly; the package computes it with an FFT convolution whose round-off is large next
+  to silence, the one deliberate difference (`docs/PARITY.md`).
+- Nothing is written for one instruction set. The loops that take time (the drum GRUs, the taps) are written so that a
+  compiler can vectorise them.
 
 ## ggml versions
 
