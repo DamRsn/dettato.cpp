@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <numeric>
@@ -10,6 +9,7 @@
 #include "common.hpp"
 #include "drums/nets.hpp"
 #include "model_file.hpp"
+#include "numeric.hpp"
 
 namespace dtt
 {
@@ -52,14 +52,6 @@ void DrumDecoder::peaks(const float* prob, int T, int L, float th, int gap, std:
             }
         }
     }
-}
-
-double DrumDecoder::pyRound(double x, int nd)
-{
-    // glibc's printf converts the exact binary value and rounds half to even, as Python's round() does
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.*f", nd, x);
-    return std::strtod(buf, nullptr);
 }
 
 std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model) const
@@ -110,7 +102,6 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model)
             on.push_back(o);
             ks.push_back(k);
 
-            // np.clip of a float32 value with Python floats stays float32
             const float v = P.timpani[static_cast<size_t>(fr[i]) * P.KT + ln[i]];
             vs.push_back(std::min(std::max(v, 0.3f), 1.0f));
         }
@@ -122,14 +113,16 @@ std::vector<DrumHit> DrumDecoder::decode(const DrumProbs& P, std::string& model)
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return on[a] < on[b]; });
 
-    // transcribe(): np.clip(v, 0.05, 1.0). Without timpani hits the velocities are a float32 array (clipped in
-    // float32), with them a float64 one; the rounding to 3 decimals gives the same value either way.
+    // transcribe(): the velocity clipped to 0.05 .. 1 and rounded to 3 decimals, the times to 4
     std::vector<DrumHit> hits;
     hits.reserve(order.size());
 
     for (size_t i: order) {
         const double v = std::min(std::max(vs[i], 0.05), 1.0);
-        hits.push_back({pyRound(on[i], 4), pyRound(on[i] + hit_length, 4), ks[i], static_cast<float>(pyRound(v, 3))});
+        hits.push_back({roundDecimals(on[i], 4),
+                        roundDecimals(on[i] + hit_length, 4),
+                        ks[i],
+                        static_cast<float>(roundDecimals(v, 3))});
     }
 
     return hits;

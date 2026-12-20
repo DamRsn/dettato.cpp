@@ -59,8 +59,8 @@ public:
 
 private:
     int mM = 0, mW = 0;
-    std::vector<float> mWt[2], mBn[2]; // W_hh transposed (m, 3m); b_hn (m)
-    std::vector<float> mProjT, mProjB; // proj transposed (4m, W); bias (W)
+    std::vector<float> mWt[2], mB[2]; // W_hh transposed (m, 3m); b_hh (3m), zero but for b_hn
+    std::vector<float> mProjW, mProjB; // proj (W, 4m); bias (W)
 };
 
 } // namespace dtt

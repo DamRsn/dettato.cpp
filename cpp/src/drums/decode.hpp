@@ -14,8 +14,8 @@ class ModelFile;
 /** dettato/drums/infer.py: peak picking, the router decision, the timpani merge, transcribe()'s rounding. */
 struct DrumDecoder {
     std::vector<int> keys, timpani_keys;
-    float th_kit = 0.5f, th_drum = 0.5f, th_timpani = 0.5f; // compared with float32 maps, as numpy does
-    double th_router = 0.5; // compared in float64
+    float th_kit = 0.5f, th_drum = 0.5f, th_timpani = 0.5f;
+    double th_router = 0.5;
     int gap = 3, fps = 50;
     double timpani_repeat = 0.04, hit_length = 0.1;
 
@@ -30,9 +30,6 @@ struct DrumDecoder {
      * model receives "drum-kit" or "orchestral", the model the router picked.
      */
     std::vector<DrumHit> decode(const DrumProbs& P, std::string& model) const;
-
-    /** Python's round(x, nd) on a double: the correctly rounded decimal, half to even, read back. */
-    static double pyRound(double x, int nd);
 };
 
 } // namespace dtt

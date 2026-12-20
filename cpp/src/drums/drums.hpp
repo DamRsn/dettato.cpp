@@ -57,7 +57,7 @@ public:
 
     /**
      * Mono audio at 44.1 kHz (the caller resamples; the source was recorded at >= 40 kHz) -> hits sorted by onset,
-     * exactly as DrumTranscriber.transcribe returns them (rounded the same way). info may be null.
+     * as DrumTranscriber.transcribe returns them. info may be null.
      */
     std::vector<DrumHit> transcribe(const float* audio44k, size_t n, DrumInfo* info) const;
 

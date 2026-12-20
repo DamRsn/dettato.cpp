@@ -2,25 +2,63 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <cstring>
+#include <numeric>
 #include <string>
 
 #include <ggml.h>
 
 #include "common.hpp"
 #include "model_file.hpp"
+#include "numeric.hpp"
 #include "parallel.hpp"
-
-// The step loops vectorise; on x86-64 Linux they are also built for AVX2 + FMA and picked at run time.
-#if defined(__GNUC__) && defined(__x86_64__) && defined(__linux__) && !defined(__clang__)
-#define DTT_MULTIVERSION __attribute__((target_clones("default", "arch=x86-64-v3")))
-#else
-#define DTT_MULTIVERSION
-#endif
 
 namespace dtt
 {
+
+namespace
+{
+    /** A weight matrix (rows, cols) row-major -> its transpose (cols, rows). */
+    std::vector<float> transposed(const float* w, int rows, int cols)
+    {
+        std::vector<float> t(static_cast<size_t>(rows) * cols);
+
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                t[static_cast<size_t>(c) * rows + r] = w[static_cast<size_t>(r) * cols + c];
+            }
+        }
+
+        return t;
+    }
+
+    /**
+     * One step of PyTorch's GRUCell, in place on the state h (H values).
+     * wt: W_hh transposed (H, 3H); b: b_hh (3H); gi: W_ih x + b_ih (3H); gh: 3H values of scratch.
+     */
+    void gruStep(int H, const float* wt, const float* b, const float* gi, float* h, float* gh)
+    {
+        const int G = 3 * H;
+
+        // gh = W_hh h + b_hh, one column of W_hh (a contiguous row of wt) at a time
+        std::copy_n(b, G, gh);
+
+        for (int k = 0; k < H; k++) {
+            const float hk = h[k];
+            const float* w = wt + static_cast<size_t>(k) * G;
+
+            for (int j = 0; j < G; j++) {
+                gh[j] += w[j] * hk;
+            }
+        }
+
+        for (int j = 0; j < H; j++) {
+            const float r = sigmoid(gi[j] + gh[j]);
+            const float z = sigmoid(gi[H + j] + gh[H + j]);
+            const float n = std::tanh(gi[2 * H + j] + r * gh[2 * H + j]);
+            h[j] = n + z * (h[j] - n);
+        }
+    }
+} // namespace
 
 DrumGru::DrumGru(const ModelFile& mf, const std::string& name)
 {
@@ -33,100 +71,28 @@ DrumGru::DrumGru(const ModelFile& mf, const std::string& name)
     DTT_CHECK_MODEL(static_cast<int>(bh.size()) == 2 * G, "%s.hh.b size", name.c_str());
 
     for (int d = 0; d < 2; d++) {
-        mWt[d].resize(static_cast<size_t>(H) * G);
-
-        for (int j = 0; j < G; j++) {
-            for (int k = 0; k < H; k++) {
-                mWt[d][static_cast<size_t>(k) * G + j] = wh[(static_cast<size_t>(d) * G + j) * H + k];
-            }
-        }
-
+        mWt[d] = transposed(wh.data() + static_cast<size_t>(d) * G * H, G, H);
         mB[d].assign(bh.begin() + d * G, bh.begin() + (d + 1) * G);
     }
 }
 
-namespace
+void DrumGru::run(int dir, const float* gi, int gi_stride, int N, float* out, int out_stride) const
 {
-    /**
-     * exp(x) for x in float32's range, branch free so the gate loops vectorise: x = n ln2 + r, |r| <= ln2 / 2, a
-     * degree-6 polynomial for exp(r) (Cephes expf, ~1 ulp), times 2^n built in the exponent bits.
-     */
-    inline float expApprox(float x)
-    {
-        x = std::min(std::max(x, -87.3f), 88.3f);
-        const float n = std::floor(x * 1.44269504088896341f + 0.5f);
-        float r = x - n * 0.693359375f;
-        r = r - n * -2.12194440e-4f;
+    const int H = mH;
+    std::vector<float> h(H, 0.0f), gh(3 * H);
 
-        float p = 1.9875691500e-4f;
-        p = p * r + 1.3981999507e-3f;
-        p = p * r + 8.3334519073e-3f;
-        p = p * r + 4.1665795894e-2f;
-        p = p * r + 1.6666665459e-1f;
-        p = p * r + 5.0000001201e-1f;
-        p = p * r * r + r + 1.0f;
-
-        const int32_t e = (static_cast<int32_t>(n) + 127) << 23;
-        float s;
-        std::memcpy(&s, &e, sizeof(s));
-        return p * s;
+    for (int s = 0; s < N; s++) {
+        const int t = dir == 0 ? s : N - 1 - s;
+        gruStep(H, mWt[dir].data(), mB[dir].data(), gi + static_cast<size_t>(t) * gi_stride, h.data(), gh.data());
+        std::copy(h.begin(), h.end(), out + static_cast<size_t>(t) * out_stride);
     }
+}
 
-    DTT_MULTIVERSION
-    void gruSteps(int H,
-                  const float* wt,
-                  const float* bh,
-                  int dir,
-                  const float* gi,
-                  int gi_stride,
-                  int N,
-                  float* out,
-                  int out_stride)
-    {
-        const int G = 3 * H;
-        std::vector<float> h(H, 0.0f), acc(G), r(H), z(H), n(H);
-
-        for (int s = 0; s < N; s++) {
-            const int t = dir == 0 ? s : N - 1 - s;
-
-            // W_hh h: rows of the transposed matrix, accumulated over k (vectorises over j)
-            for (int j = 0; j < G; j++) {
-                acc[j] = 0.0f;
-            }
-
-            for (int k = 0; k < H; k++) {
-                const float hk = h[k];
-                const float* w = wt + static_cast<size_t>(k) * G;
-
-                for (int j = 0; j < G; j++) {
-                    acc[j] += w[j] * hk;
-                }
-            }
-
-            const float* g = gi + static_cast<size_t>(t) * gi_stride;
-            float* o = out + static_cast<size_t>(t) * out_stride;
-
-            // the gates, one vectorisable loop each: r, z = sigmoid; n = tanh = 2 sigmoid(2x) - 1
-            for (int j = 0; j < H; j++) {
-                r[j] = 1.0f / (1.0f + expApprox(-((acc[j] + bh[j]) + g[j])));
-            }
-
-            for (int j = 0; j < H; j++) {
-                z[j] = 1.0f / (1.0f + expApprox(-((acc[H + j] + bh[H + j]) + g[H + j])));
-            }
-
-            for (int j = 0; j < H; j++) {
-                const float x = g[2 * H + j] + (acc[2 * H + j] + bh[2 * H + j]) * r[j];
-                n[j] = 2.0f / (1.0f + expApprox(-2.0f * x)) - 1.0f;
-            }
-
-            for (int j = 0; j < H; j++) {
-                h[j] = (h[j] - n[j]) * z[j] + n[j];
-                o[j] = h[j];
-            }
-        }
-    }
-} // namespace
+void DrumGru::runBoth(const float* gi, int N, float* out, int threads) const
+{
+    const int G = 3 * mH;
+    parallelFor(2, threads, [&](int dir) { run(dir, gi + dir * G, 2 * G, N, out + dir * mH, 2 * mH); });
+}
 
 DrumBandGru::DrumBandGru(const ModelFile& mf, const std::string& p)
 {
@@ -135,147 +101,62 @@ DrumBandGru::DrumBandGru(const ModelFile& mf, const std::string& p)
     for (int d = 0; d < 2; d++) {
         ggml_tensor* w = mf.tensor(p + ".bgru.hh" + dn[d] + ".w"); // ne [m, 3m]
         mM = static_cast<int>(w->ne[0]);
-        const int m = mM, G = 3 * m;
-        const auto wh = mf.hostF32(p + ".bgru.hh" + dn[d] + ".w");
-        mWt[d].resize(static_cast<size_t>(m) * G);
+        const int m = mM;
+        mWt[d] = transposed(mf.hostF32(p + ".bgru.hh" + dn[d] + ".w").data(), 3 * m, m);
 
-        for (int j = 0; j < G; j++) {
-            for (int k = 0; k < m; k++) {
-                mWt[d][static_cast<size_t>(k) * G + j] = wh[static_cast<size_t>(j) * m + k];
-            }
-        }
-
-        mBn[d] = mf.hostF32(p + ".bgru.hh" + dn[d] + ".bn");
+        // b_hr and b_hz are already in the input projections: only b_hn is left of b_hh
+        const auto bn = mf.hostF32(p + ".bgru.hh" + dn[d] + ".bn");
+        DTT_CHECK_MODEL(static_cast<int>(bn.size()) == m, "%s.bgru.hh%s.bn size", p.c_str(), dn[d]);
+        mB[d].assign(3 * m, 0.0f);
+        std::copy(bn.begin(), bn.end(), mB[d].begin() + 2 * m);
     }
 
-    const auto pw = mf.hostF32(p + ".bgru.proj.w"); // (W, 4m)
+    mProjW = mf.hostF32(p + ".bgru.proj.w"); // (W, 4m)
     mProjB = mf.hostF32(p + ".bgru.proj.b");
     mW = static_cast<int>(mProjB.size());
-    const int I = 4 * mM;
-    DTT_CHECK_MODEL(static_cast<int>(pw.size()) == mW * I, "%s.bgru.proj.w is not (W, 4m)", p.c_str());
-    mProjT.resize(static_cast<size_t>(I) * mW);
-
-    for (int o = 0; o < mW; o++) {
-        for (int i = 0; i < I; i++) {
-            mProjT[static_cast<size_t>(i) * mW + o] = pw[static_cast<size_t>(o) * I + i];
-        }
-    }
+    DTT_CHECK_MODEL(static_cast<int>(mProjW.size()) == mW * 4 * mM, "%s.bgru.proj.w is not (W, 4m)", p.c_str());
 }
 
-namespace
+void DrumBandGru::run(const float* gi, int N, int F, float* out, int threads) const
 {
-    DTT_MULTIVERSION
-    void bandFrames(int m,
-                    int F,
-                    int W,
-                    const std::vector<float>* wt,
-                    const std::vector<float>* bn,
-                    const float* projT,
-                    const float* projB,
-                    const float* gi,
-                    int n0,
-                    int n1,
-                    float* out)
-    {
-        const int G = 3 * m;
-        std::vector<float> h(m), acc(G), r(m), z(m), nn(m), feat(4 * m), y(W);
+    const int m = mM, G = 3 * m, W = mW;
+    threads = std::min(threads, N / 64 + 1); // a thread is not worth starting for less
+    parallelRanges(N, threads, [&](int n0, int n1) {
+        std::vector<float> h(m), gh(G), feat(4 * m); // feat: [h_fwd | h_rev | mean fwd | mean rev]
 
         for (int t = n0; t < n1; t++) {
             const float* g0 = gi + static_cast<size_t>(t) * F * 2 * G;
 
             for (int d = 0; d < 2; d++) {
-                const float* w = wt[d].data();
-                const float* b = bn[d].data();
+                float* mean = feat.data() + (2 + d) * m;
                 std::fill(h.begin(), h.end(), 0.0f);
-                float* sum = feat.data() + 2 * m + d * m;
-                std::fill(sum, sum + m, 0.0f);
+                std::fill(mean, mean + m, 0.0f);
 
                 for (int s = 0; s < F; s++) {
                     const int f = d == 0 ? s : F - 1 - s;
-                    const float* g = g0 + static_cast<size_t>(f) * 2 * G + d * G;
-
-                    for (int j = 0; j < G; j++) {
-                        acc[j] = 0.0f;
-                    }
-
-                    for (int k = 0; k < m; k++) {
-                        const float hk = h[k];
-                        const float* wr = w + static_cast<size_t>(k) * G;
-
-                        for (int j = 0; j < G; j++) {
-                            acc[j] += wr[j] * hk;
-                        }
-                    }
-
-                    // the graph version's ops: r, z = sigmoid(gi + W h) (b_hr, b_hz in gi);
-                    // n = tanh(gi_n + r (W_n h + b_hn))
-                    for (int j = 0; j < m; j++) {
-                        r[j] = 1.0f / (1.0f + expApprox(-(g[j] + acc[j])));
-                    }
+                    gruStep(m,
+                            mWt[d].data(),
+                            mB[d].data(),
+                            g0 + static_cast<size_t>(f) * 2 * G + d * G,
+                            h.data(),
+                            gh.data());
 
                     for (int j = 0; j < m; j++) {
-                        z[j] = 1.0f / (1.0f + expApprox(-(g[m + j] + acc[m + j])));
-                    }
-
-                    for (int j = 0; j < m; j++) {
-                        const float x = g[2 * m + j] + r[j] * (acc[2 * m + j] + b[j]);
-                        nn[j] = 2.0f / (1.0f + expApprox(-2.0f * x)) - 1.0f;
-                    }
-
-                    for (int j = 0; j < m; j++) {
-                        h[j] = nn[j] + z[j] * (h[j] - nn[j]);
-                        sum[j] += h[j];
+                        mean[j] += h[j] / static_cast<float>(F);
                     }
                 }
 
                 std::copy(h.begin(), h.end(), feat.begin() + d * m); // the final state: torch's hn[d]
             }
 
-            const float inv = 1.0f / static_cast<float>(F);
-
-            for (int j = 2 * m; j < 4 * m; j++) {
-                feat[j] *= inv; // the mean over the bands
-            }
-
-            for (int o = 0; o < W; o++) {
-                y[o] = 0.0f;
-            }
-
-            for (int i = 0; i < 4 * m; i++) {
-                const float fi = feat[i];
-                const float* pr = projT + static_cast<size_t>(i) * W;
-
-                for (int o = 0; o < W; o++) {
-                    y[o] += pr[o] * fi;
-                }
-            }
-
             float* o = out + static_cast<size_t>(t) * W;
 
             for (int k = 0; k < W; k++) {
-                o[k] = y[k] + projB[k];
+                const float* w = mProjW.data() + static_cast<size_t>(k) * 4 * m;
+                o[k] = std::inner_product(feat.begin(), feat.end(), w, mProjB[k]);
             }
         }
-    }
-} // namespace
-
-void DrumBandGru::run(const float* gi, int N, int F, float* out, int threads) const
-{
-    threads = std::min(threads, N / 64 + 1); // a thread is not worth starting for less
-    parallelRanges(N, threads, [&](int a, int b) {
-        bandFrames(mM, F, mW, mWt, mBn, mProjT.data(), mProjB.data(), gi, a, b, out);
     });
-}
-
-void DrumGru::run(int dir, const float* gi, int gi_stride, int N, float* out, int out_stride) const
-{
-    gruSteps(mH, mWt[dir].data(), mB[dir].data(), dir, gi, gi_stride, N, out, out_stride);
-}
-
-void DrumGru::runBoth(const float* gi, int N, float* out, int threads) const
-{
-    const int G = 3 * mH;
-    parallelFor(2, threads, [&](int dir) { run(dir, gi + dir * G, 2 * G, N, out + dir * mH, 2 * mH); });
 }
 
 } // namespace dtt

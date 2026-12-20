@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <numeric>
 #include <string>
 
 #include <ggml-cpp.h>
@@ -12,6 +13,7 @@
 #include "ggml_compat.hpp"
 #include "drums/gru_host.hpp"
 #include "model_file.hpp"
+#include "numeric.hpp"
 #include "parallel.hpp"
 
 namespace dtt
@@ -34,11 +36,6 @@ namespace
     ggml_tensor* chan(ggml_context* ctx, ggml_tensor* v)
     {
         return ggml_reshape_4d(ctx, v, 1, 1, v->ne[0], 1);
-    }
-
-    float sigmoidf(float x)
-    {
-        return 1.0f / (1.0f + std::exp(-x)); // torch: (1 + exp(-x)).reciprocal()
     }
 
     /**
@@ -951,7 +948,7 @@ float DrumNets::expert(Exec& ex,
         }
 
         for (size_t i = 0; i < z0.size(); i++) {
-            sz0[i] = sigmoidf(z0[i]);
+            sz0[i] = sigmoid(z0[i]);
         }
     }
 
@@ -1140,41 +1137,31 @@ DrumProbs DrumNets::run(Exec& ex, const float* feats, int T0, bool all_models) c
         o.router = expert(ex, *mExperts[i], feats, T, threads_each, o.base, o.drum, o.timp, o.vel);
     });
 
-    // probabilities(): sigmoid(base + (drum - base)), as during training; the mean over the experts accumulates in
-    // float32 in order and divides in float64 (numpy's mean of a float32 stack by an intp count)
+    // probabilities(): sigmoid(base + (drum - base)), as during training, and the mean over the experts
     const size_t nk = static_cast<size_t>(N) * K, nt = static_cast<size_t>(N) * KT;
     std::vector<float> sd(nk, 0.0f), st(nt, 0.0f), sv(nk, 0.0f);
 
     for (auto& o: outs) {
-        P.routers.push_back(static_cast<double>(sigmoidf(o.router)));
+        P.routers.push_back(static_cast<double>(sigmoid(o.router)));
 
         for (size_t j = 0; j < nk; j++) {
-            sd[j] += sigmoidf(o.base[j] + (o.drum[j] - o.base[j]));
-            sv[j] += sigmoidf(o.vel[j]);
+            sd[j] += sigmoid(o.base[j] + (o.drum[j] - o.base[j]));
+            sv[j] += sigmoid(o.vel[j]);
         }
 
         for (size_t j = 0; j < nt; j++) {
-            st[j] += sigmoidf(o.timp[j]);
+            st[j] += sigmoid(o.timp[j]);
         }
     }
 
-    const double ne = static_cast<double>(n_ex);
-    double rs = 0.0;
+    P.router = std::accumulate(P.routers.begin(), P.routers.end(), 0.0) / n_ex;
 
-    for (double r: P.routers) {
-        rs += r;
+    for (std::vector<float>* sum: {&sd, &st, &sv}) {
+        for (float& x: *sum) {
+            x /= static_cast<float>(n_ex);
+        }
     }
 
-    P.router = rs / ne;
-    auto div = [&](std::vector<float>& v) {
-        for (float& x: v) {
-            x = static_cast<float>(static_cast<double>(x) / ne);
-        }
-    };
-
-    div(sd);
-    div(st);
-    div(sv);
     P.drum.swap(sd);
     P.timpani.swap(st);
     P.vel.swap(sv);
@@ -1188,8 +1175,8 @@ DrumProbs DrumNets::run(Exec& ex, const float* feats, int T0, bool all_models) c
         P.kit_vel.resize(nk);
 
         for (size_t j = 0; j < nk; j++) {
-            P.kit[j] = sigmoidf(z[j]);
-            P.kit_vel[j] = sigmoidf(v[j]);
+            P.kit[j] = sigmoid(z[j]);
+            P.kit_vel[j] = sigmoid(v[j]);
         }
     }
 
