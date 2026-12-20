@@ -138,7 +138,8 @@ namespace
             const int i = static_cast<int>(std::min_element(row_min.begin(), row_min.end()) - row_min.begin());
             const int j = row_arg[i];
 
-            if (!(row_min[i] <= limit)) {
+            // none left to merge (every distance infinite), or none close enough
+            if (std::isinf(row_min[i]) || !(row_min[i] <= limit)) {
                 break;
             }
 
@@ -180,11 +181,11 @@ namespace
      * Average-linkage clustering of m points, cut at distance t: scipy's fcluster(linkage(y, "average"), t,
      * "distance"). D: their (m, m) distances. Returns each point's cluster, numbered from 0 in order of appearance.
      */
-    std::vector<int> averageLinkage(const std::vector<double>& D, int m, double t)
+    std::vector<int> averageLinkage(std::vector<double> D, int m, double t)
     {
         std::vector<double> size(static_cast<size_t>(m), 1.0);
         const std::vector<int> into =
-            agglomerate(D, m, t, [&](int i, int j, const std::vector<double>& dist, std::vector<double>& d) {
+            agglomerate(std::move(D), m, t, [&](int i, int j, const std::vector<double>& dist, std::vector<double>& d) {
                 for (int k = 0; k < m; k++) {
                     d[k] = (size[i] * dist[static_cast<size_t>(i) * m + k]
                             + size[j] * dist[static_cast<size_t>(j) * m + k])
@@ -391,7 +392,7 @@ namespace
             }
         }
 
-        return averageLinkage(D, m, tau);
+        return averageLinkage(std::move(D), m, tau);
     }
 
     /** _chain: every window's clusters, matched with the tracks its notes already have. -> each note's track. */
@@ -526,23 +527,24 @@ namespace
             }
         }
 
-        return agglomerate(D, M, tau2, [&](int i, int j, const std::vector<double>&, std::vector<double>& d) {
-            for (int e = 0; e < E; e++) {
-                double& a = me[static_cast<size_t>(i) * E + e];
-                a = (size[i] * a + size[j] * me[static_cast<size_t>(j) * E + e]) / (size[i] + size[j]);
-            }
+        return agglomerate(
+            std::move(D), M, tau2, [&](int i, int j, const std::vector<double>&, std::vector<double>& d) {
+                for (int e = 0; e < E; e++) {
+                    double& a = me[static_cast<size_t>(i) * E + e];
+                    a = (size[i] * a + size[j] * me[static_cast<size_t>(j) * E + e]) / (size[i] + size[j]);
+                }
 
-            for (int k = 0; k < K; k++) {
-                double& a = mp[static_cast<size_t>(i) * K + k];
-                a = (size[i] * a + size[j] * mp[static_cast<size_t>(j) * K + k]) / (size[i] + size[j]);
-            }
+                for (int k = 0; k < K; k++) {
+                    double& a = mp[static_cast<size_t>(i) * K + k];
+                    a = (size[i] * a + size[j] * mp[static_cast<size_t>(j) * K + k]) / (size[i] + size[j]);
+                }
 
-            size[i] += size[j];
+                size[i] += size[j];
 
-            for (int t = 0; t < M; t++) {
-                d[t] = distance(t, i);
-            }
-        });
+                for (int t = 0; t < M; t++) {
+                    d[t] = distance(t, i);
+                }
+            });
     }
 
     /** _tracklet: the chained tracks, then merged by agglo(). -> each note's track, -1 for a note without one. */

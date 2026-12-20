@@ -2,12 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <unordered_map>
 
 #include "common.hpp"
 #include "model_file.hpp"
-#include "numeric.hpp"
 
 namespace dtt
 {

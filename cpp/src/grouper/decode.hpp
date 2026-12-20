@@ -46,7 +46,7 @@ struct TrackHeadLayer {
 using NoteGroups = std::vector<std::pair<int, std::vector<int>>>;
 
 /**
- * decode(P, (on, off, pitch), th, **params) -> the tracks in the order Python's dict yields them.
+ * decode(P, (on, off, pitch), th, **params) -> the tracks, in no particular order.
  * credit: (K, K) row-major CREDIT matrix (predicted, true).
  */
 NoteGroups groupDecode(const GroupPredictions& P,

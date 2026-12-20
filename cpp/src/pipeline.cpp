@@ -543,10 +543,11 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
             lap("grouper network + decode");
         }
 
-        tr.reset();
         out.tuning_cents = rt.delta;
         appendTracks(out, tracks);
     }
+
+    tr.reset(); // also in a drums-only call: the drum model does not read it, and on the CPU its buffer is host memory
 
     // 5. drums (already running on a GPU, when the pitched models ran)
     if (want_drums) {

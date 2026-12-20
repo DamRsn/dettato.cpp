@@ -8,9 +8,8 @@ What the conversion changes (exact algebra, float rounding only):
 - LayerNorm affines folded into the linear map that reads them: GRUBlock norm -> its GRU's input weights, SongAttention
   norm -> qkv.
 - The velocity head's two linear maps (no activation between them) multiplied into one.
-- BandGRU (a 20-step GRU across the bands of each frame; unrolled in the graph on a GPU, on the host on the CPU backend):
-  both directions' input weights stacked into one matrix, b_hr and b_hz added to the input biases (as py/convert.py
-  ``gru()``), b_hn kept apart.
+- BandGRU (a 20-step GRU across the bands of each frame, run on the host): both directions' input weights stacked into
+  one matrix, b_hr and b_hz added to the input biases (as py/convert.py ``gru()``), b_hn kept apart.
 - The stem's depthwise kernels are also stored channels-fastest (``dw.wcl``) for the CPU backend's channels-last blocks.
 
 Song-length GRUs (GRUBlock, the family towers, the experts' 2-layer GRU) run their recurrence on the host: their input
@@ -74,7 +73,7 @@ def _gru_host(W, st, gp: str, dst: str, layer: int = 0, ln: str | None = None):
 
 
 def _gru_graph(W, st, gp: str, dst: str):
-    """BandGRU's short GRU, unrolled in the graph: ih.w (2 * 3H, In) [forward rows, then reverse] and ih.b (2 * 3H) with
+    """BandGRU's short GRU: ih.w (2 * 3H, In) [forward rows, then reverse] and ih.b (2 * 3H) with
     b_hr, b_hz added (one matmul for both directions); per direction d in (f, r): hh{d}.w (3H, H), hh{d}.bn (H) = b_hn."""
     wi, bis = [], []
     for d, s in (("f", "_l0"), ("r", "_l0_reverse")):
@@ -163,7 +162,7 @@ def drumnet(W, st, src: str, dst: str, cfg: dict):
             ihb.append(st[gp + "bias_ih" + s])
         W.t(f"{dst}.tw{g}.hh.w", np.stack([st[gp + "weight_hh" + s] for s in ("_l0", "_l0_reverse")]))
         W.t(f"{dst}.tw{g}.hh.b", np.stack([st[gp + "bias_hh" + s] for s in ("_l0", "_l0_reverse")]))
-        W.t(f"{dst}.tw{g}.head.w", st[f"{src}on.heads.{g}.weight"])           # (|g|, 2h + w), host side, f32
+        W.t(f"{dst}.tw{g}.head.w", st[f"{src}on.heads.{g}.weight"])           # (|g|, 2h + w), f32
         W.t(f"{dst}.tw{g}.head.b", st[f"{src}on.heads.{g}.bias"])
     W.t(f"{dst}.tw.ih.w", np.concatenate(ihw, 0), big=True)                    # (towers * 2 * 3h, w)
     W.t(f"{dst}.tw.ih.b", np.concatenate(ihb, 0))
@@ -193,7 +192,7 @@ def expert(W, st, src: str, dst: str, cfg: dict):
         W.t(f"{dst}.{n}.b", st[f"{src}{n}.bias"])
     W.t(f"{dst}.ln.w", st[f"{src}ln.weight"])
     W.t(f"{dst}.ln.b", st[f"{src}ln.bias"])
-    W.t(f"{dst}.gate0.w", st[f"{src}gate.0.weight"])                          # host side (one vector per recording)
+    W.t(f"{dst}.gate0.w", st[f"{src}gate.0.weight"])                          # the router (one vector per recording)
     W.t(f"{dst}.gate0.b", st[f"{src}gate.0.bias"])
     W.t(f"{dst}.gate2.w", st[f"{src}gate.2.weight"])
     W.t(f"{dst}.gate2.b", st[f"{src}gate.2.bias"])

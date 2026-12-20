@@ -14,7 +14,6 @@
 #include "drums/gru_host.hpp"
 #include "graph.hpp"
 #include "model_file.hpp"
-#include "numeric.hpp"
 #include "parallel.hpp"
 
 namespace dtt
@@ -683,7 +682,6 @@ std::vector<float> DrumNets::cqChunked(Exec& ex, const Expert& w, const float* c
                             xin.data() + static_cast<size_t>(ch) * L * Fq);
             }
 
-            std::vector<std::vector<float>> scv, shv;
             Exec::Graph graph(ex);
             ggml_context* ctx = graph.ctx();
             ggml_tensor* x = graph.input({Fq, L, 3, 1}, xin.data());
