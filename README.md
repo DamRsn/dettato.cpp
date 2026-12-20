@@ -11,7 +11,7 @@ seconds on an RTX 5060. The Python package takes 20.7 seconds on the same card.
 ## Status
 
 All four models are ported. I checked each one against the PyTorch package ([docs/PARITY.md](docs/PARITY.md)). On the CPU
-in float32 each stage matches to about 1e-6. On four of the dettato benchmark sets it scores 67.74 composite F1. The
+in float32 each stage matches to about 1e-6. On four of the dettato benchmark sets it scores 67.75 composite F1. The
 Python package scores 67.51. That difference is inside the error bars, so I would call them equal.
 
 The output is close to the package, but it is not the same, because I changed a few parts on purpose:

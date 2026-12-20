@@ -9,11 +9,12 @@ cd cpp && cmake --preset cpu && cmake --build --preset cpu && ctest --preset cpu
 `dettato_tests` (Catch2) has two kinds of tests:
 
 - `[pure]`: no weights. The resampler against closed-form tones (passband error, stopband rejection, lengths), the STFT
-  against a direct DFT, the peak-pick decode on hand-made maps, the MIDI writer (read back with a parser), the WAV reader
-  (16-bit, 24-bit, float, stereo downmix) and the API's error paths.
+  against a direct DFT, the peak-pick decode on hand-made maps, the grouper's decode on hand-made predictions, the MIDI
+  writer (read back with a parser), the WAV reader (16-bit, 24-bit, float, stereo downmix) and the API's error paths.
 - `[model]`: a dettato GGUF on the CPU. A synthetic tone sequence (C4, E4, G4, C5 plucked tones) must come out as those
   notes at 44.1 kHz and at 16 kHz; the progress must be monotonic; argument checks and
-  cancellation must work. When there is a GPU, the whole pipeline also runs on the first one and must give the CPU's
+  cancellation must work; a drums-only call must give the drum track of a full call and nothing else. When there is a
+  GPU, the whole pipeline also runs on the first one and must give the CPU's
   notes (95 % of them within 20 ms, the same drum model, the drum-hit count within 5 %). One to three minutes on 4 to
   8 cores. They run when `DETTATO_TEST_MODEL` names the GGUF, by its full path (the tests do not run from the source
   directory), and are skipped otherwise:

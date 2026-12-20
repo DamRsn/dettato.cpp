@@ -21,7 +21,7 @@ grouper); dettato.cpp checks the tuning first and runs it once on the retuned au
 | STFTs and filterbanks (harmonic CQT, mel, PCEN), resampling | C++ on the CPU (pocketfft) |
 | the four networks | ggml graphs on the chosen device |
 | peak-pick decode, evidence features, clustering decode (average linkage, Hungarian matching) | C++ on the CPU |
-| the drum model's song-length GRU recurrences | C++ on the CPU; their input projections in ggml |
+| the drum model's GRU recurrences (over the song, and across the bands of each frame) | C++ on the CPU; their input projections in ggml |
 
 ## The GGUF
 

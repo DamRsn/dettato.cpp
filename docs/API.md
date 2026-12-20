@@ -119,18 +119,28 @@ anything else; `lastErrorMessage()` has the reason. The pipeline can be used aga
 One `transcribe()` at a time per `Pipeline`; separate `Pipeline`s are independent. `transcribe()` is blocking (about 12 s
 for a 4-min song on an RTX 5060, a few minutes on a CPU), so a plugin calls it from a worker thread.
 
-Peak resident memory of `dettato_cli` (measured, f16 weights):
+Peak memory of one transcription with `dettato_cli` (measured, f16 weights), by the length of the recording:
 
-| | 30 s clip | 4-min song | 12-min recording |
-|---|---|---|---|
-| RTX 5060 (Vulkan) | 0.8 GB | 1.4 GB | 2.8 GB |
-| CPU | 1.0 GB | 1.5 GB | not measured |
+| | 1 min | 4 min | 15 min | 30 min | 60 min |
+|---|---|---|---|---|---|
+| RTX 5060 (Vulkan): the process | 1.0 GB | 1.4 GB | 2.9 GB | 5.2 GB | 8.7 GB |
+| RTX 5060 (Vulkan): on the GPU | 1.1 GB | 1.3 GB | 1.3 GB | 1.3 GB | 1.8 GB |
+| CPU: the process | 1.1 GB | 1.4 GB | 2.5 GB | 4.1 GB | 7.4 GB |
+
+That is about 1 GB plus 0.11 to 0.13 GB for every minute. `transcribe()` takes a whole recording and nothing in the
+library bounds its length, so a host that has to bound the memory bounds the length: 20 minutes need under 4 GB, an
+hour 7 to 9. Two runs of one long recording can differ by half a gigabyte on a GPU, where the drum model runs alongside
+the grouper and the peak is where the two overlap; on the CPU they run one after the other, which is why it peaks lower.
+(The 60 minutes take 205 s on the RTX 5060 and 43 minutes on the CPU.)
+
+What grows with the length of the recording: the grouper's store of the transcriber's taps around note onsets (about
+60 MB a minute, the largest part), the evidence repairer's store of hidden states around candidate notes (about 15 MB a
+minute), the transcriber's output maps (13 MB a minute), the audio at 16 kHz, and the drum model, whose features and
+trunk and adapter graphs span the whole song (the audio it reads is dropped once its features are made). The two stores
+are filled by the one transcriber pass and are needed until the repairer and the grouper have read them.
 
 On the CPU the networks' compute buffers are host memory (about 0.5 GB each for the transcriber and the grouper, more
-for the drums on a long song), so the pipeline frees each one after its stage. What grows with the length of the
-recording: copies of the audio, the transcriber's output maps, the evidence repairer's store of hidden states around
-candidate notes (130 MB for 4 minutes), the grouper's store (up to 360 MB) and the drum model, which reads the whole
-song at once.
+for the drums on a long song), so the pipeline frees each one after its stage.
 
 ## Logging
 
