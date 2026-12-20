@@ -1,16 +1,18 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
-#include <ggml-cpp.h>
+#include <ggml.h>
 
 namespace dtt
 {
 
 class Backend;
 class ModelFile;
+class StaticGraph;
 
 /**
  * The transcriber network (dettato/transcriber/model.py LaneNet) as one static ggml graph over a batch of 8 s windows.
@@ -39,6 +41,7 @@ public:
             int frames10,
             Taps taps,
             Attention attention = Attention::Auto);
+    ~LaneNet();
     LaneNet(const LaneNet&) = delete;
     LaneNet& operator=(const LaneNet&) = delete;
 
@@ -53,8 +56,8 @@ public:
     /** hcqt: batch windows of (inChannels, frames10, bins) floats. */
     void run(const float* hcqt);
 
-    /** After run(): logits, ne [heads, lane, frame, window] (heads fastest). */
-    void logits(std::vector<float>& out) const;
+    /** After run(): the heads' probabilities, ne [heads, lane, frame, window] (heads fastest). */
+    void probs(std::vector<float>& out) const;
 
     /** After run(): ne [C, lane, frame, window]. */
     void hidden(std::vector<float>& out) const;
@@ -66,10 +69,9 @@ private:
     struct Gru;
     ggml_tensor* block(ggml_context* ctx, ggml_tensor* x, const Block& w, int dil);
     ggml_tensor* attention(ggml_context* ctx, ggml_tensor* x, const Attn& w, bool time_axis);
-    ggml_tensor* gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, const Gru& w);
+    ggml_tensor* gru(StaticGraph& g, ggml_tensor* x, const Gru& w);
     void setInputs(const float* hcqt);
 
-    const Backend& mBe;
     int mBatch, mT10, mT20, mT40, mC, mLanes, mLanesStem, mBins, mInCh, mHeads, mNH, mGruH, mKt;
     ggml_tensor* mPmixS = nullptr; // [K + 1, P * P] lane-shift indicator, see py/convert.py pmix_shift
     bool mFlashAttn = true; // fused attention (ggml_flash_attn_ext), see Attention
@@ -78,17 +80,14 @@ private:
     // (Backend::matmulBroadcastsDim3), they are repeated per window
     bool mPmixBroadcast = true;
 
-    ggml_context_ptr mCtx;
-    ggml_cgraph* mGraph = nullptr;
-    ggml_gallocr_ptr mAlloc;
-
+    std::unique_ptr<StaticGraph> mG;
     ggml_tensor* mIn = nullptr;
     ggml_tensor* mPos = nullptr; // I32 [T40], rotary positions
     ggml_tensor* mRevT = nullptr; // I32 [T40], T40-1 .. 0
     ggml_tensor* mRevTN = nullptr; // I32 [T40, N], the same per sequence
     ggml_tensor* mRows = nullptr; // I64 [T40], 0 .. T40-1
     ggml_tensor* mH0 = nullptr; // F32 [H, N, 2], zeros
-    ggml_tensor* mLogits = nullptr;
+    ggml_tensor* mProbs = nullptr;
     ggml_tensor* mHidden = nullptr;
     ggml_tensor* mStem = nullptr;
 };

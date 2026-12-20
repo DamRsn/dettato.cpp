@@ -23,11 +23,14 @@ class Backend;
  *     ... ggml_backend_tensor_set(x, ...); g.compute(); ggml_backend_tensor_get(y, ...);
  *
  * Inputs are re-set before every compute (the allocator may reuse their memory once the graph has consumed them).
+ *
+ * Graphs that are built, computed once and dropped, one after another, can share an allocator, and so a compute
+ * buffer that only grows: pass it as `shared` (null in it: allocate() makes one).
  */
 class StaticGraph
 {
 public:
-    StaticGraph(const Backend& be, int max_nodes);
+    StaticGraph(const Backend& be, int max_nodes, ggml_gallocr_ptr* shared = nullptr);
     StaticGraph(const StaticGraph&) = delete;
     StaticGraph& operator=(const StaticGraph&) = delete;
 
@@ -54,13 +57,14 @@ private:
     const Backend& mBe;
     ggml_context_ptr mCtx;
     ggml_cgraph* mGraph = nullptr;
-    ggml_gallocr_ptr mAlloc;
+    ggml_gallocr_ptr mOwnAlloc;
+    ggml_gallocr_ptr& mAlloc; // mOwnAlloc, or the shared one
 };
 
 /** y = w x + b with f32 accumulation (b may be null). w ne [K, M], x ne [K, N, ...]. */
 ggml_tensor* linear(ggml_context* ctx, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x);
 
-/** Reads a contiguous tensor into a float vector. */
+/** Reads a contiguous f32 tensor into a float vector. */
 void readTensor(ggml_tensor* t, std::vector<float>& out);
 
 } // namespace dtt

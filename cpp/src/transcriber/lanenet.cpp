@@ -8,6 +8,7 @@
 #include "backend.hpp"
 #include "common.hpp"
 #include "ggml_compat.hpp"
+#include "graph.hpp"
 #include "model_file.hpp"
 
 namespace dtt
@@ -53,13 +54,6 @@ namespace
     ggml_tensor* fromCwhn(ggml_context* ctx, ggml_tensor* y)
     {
         return ggml_permute(ctx, y, 1, 2, 0, 3);
-    }
-
-    ggml_tensor* linear(ggml_context* ctx, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x)
-    {
-        ggml_tensor* y = ggml_mul_mat(ctx, w, x);
-        accF32(y);
-        return b != nullptr ? ggml_add(ctx, y, b) : y;
     }
 } // namespace
 
@@ -178,8 +172,9 @@ ggml_tensor* LaneNet::attention(ggml_context* ctx, ggml_tensor* x, const Attn& w
     return ggml_add(ctx, x, ggml_reshape_4d(ctx, o, C, P, T, B));
 }
 
-ggml_tensor* LaneNet::gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, const Gru& w)
+ggml_tensor* LaneNet::gru(StaticGraph& g, ggml_tensor* x, const Gru& w)
 {
+    ggml_context* ctx = g.ctx();
     const int64_t C = x->ne[0], P = x->ne[1], T = x->ne[2], B = x->ne[3];
     const int64_t N = P * B, H = mGruH;
 
@@ -222,7 +217,7 @@ ggml_tensor* LaneNet::gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, co
             ctx, Y, ggml_reshape_3d(ctx, h, H, 1, N * 2), ggml_view_1d(ctx, mRows, 1, t * sizeof(int64_t)));
     }
 
-    ggml_build_forward_expand(gf, Y);
+    g.expand(Y);
     ggml_tensor* yf = ggml_view_3d(ctx, Y, H, T, N, Y->nb[1], Y->nb[2], 0);
     ggml_tensor* yr = ggml_view_3d(ctx, Y, H, T, N, Y->nb[1], Y->nb[2], N * Y->nb[2]);
     yr = ggml_get_rows(ctx, yr, mRevTN); // back to forward time
@@ -234,8 +229,7 @@ ggml_tensor* LaneNet::gru(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x, co
 }
 
 LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10, Taps taps, Attention mode)
-    : mBe(be)
-    , mBatch(batch)
+    : mBatch(batch)
     , mT10(frames10)
 {
     const std::string p = "tr";
@@ -293,27 +287,19 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
     // The graph is built by this lambda so it can be rebuilt with the explicit attention path when the backend has no
     // flash attention for these shapes.
     auto build = [&] {
-        ggml_init_params ip = {
-            ggml_tensor_overhead() * MAX_NODES * 4 + ggml_graph_overhead_custom(MAX_NODES, false), nullptr, true};
-        mCtx.reset(ggml_init(ip));
-        DTT_REQUIRE(Error::OutOfMemory, mCtx != nullptr, "ggml_init failed");
-        ggml_context* ctx = mCtx.get();
-        mGraph = ggml_new_graph_custom(ctx, MAX_NODES, false);
+        mG = std::make_unique<StaticGraph>(be, MAX_NODES);
+        StaticGraph& sg = *mG;
+        ggml_context* ctx = sg.ctx();
+        mHidden = mStem = nullptr;
 
         const int B = mBatch, C = mC, L = mLanes;
         const int64_t N = static_cast<int64_t>(L) * B;
-        mIn = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, mBins, mT10, mInCh, B);
-        ggml_set_name(mIn, "hcqt");
-        ggml_set_input(mIn);
-        mPos = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, static_cast<int64_t>(mT40) * N); // frame index, per time sequence
-        mRevT = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, mT40);
-        mRevTN = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, mT40, N);
-        mRows = ggml_new_tensor_1d(ctx, GGML_TYPE_I64, mT40);
-        mH0 = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, mGruH, N, 2);
-
-        for (ggml_tensor* t: {mPos, mRevT, mRevTN, mRows, mH0}) {
-            ggml_set_input(t);
-        }
+        mIn = sg.input(GGML_TYPE_F32, {mBins, mT10, mInCh, B}, "hcqt");
+        mPos = sg.input(GGML_TYPE_I32, {static_cast<int64_t>(mT40) * N}); // frame index, per time sequence
+        mRevT = sg.input(GGML_TYPE_I32, {mT40});
+        mRevTN = sg.input(GGML_TYPE_I32, {mT40, N});
+        mRows = sg.input(GGML_TYPE_I64, {mT40});
+        mH0 = sg.input(GGML_TYPE_F32, {mGruH, N, 2});
 
         // stem, channels-first [F, T10, ch, B]: input BatchNorm, 3x3 conv, 3x3 conv, stride-(2, 3) conv (BN folded)
         ggml_tensor* x = ggml_add(ctx,
@@ -332,8 +318,6 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
 
         if (taps.stem) {
             mStem = skip;
-            ggml_set_name(mStem, "stem_tap");
-            ggml_set_output(mStem);
         }
 
         // to 40 ms: depthwise (3, 1) conv, stride 2 in time
@@ -354,7 +338,7 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
 
             for (size_t g = 0; g < gru_at.size(); g++) {
                 if (gru_at[g] == i + 1) {
-                    h = gru(ctx, mGraph, h, gruW(format("%s.gru.%zu", p.c_str(), g)));
+                    h = gru(sg, h, gruW(format("%s.gru.%zu", p.c_str(), g)));
                 }
             }
         }
@@ -375,51 +359,38 @@ LaneNet::LaneNet(const ModelFile& mf, const Backend& be, int batch, int frames10
 
         if (taps.hidden) {
             mHidden = h;
-            ggml_set_name(mHidden, "hidden");
-            ggml_set_output(mHidden);
         }
 
-        // the heads
-        mLogits = linear(ctx,
-                         mf.tensor(p + ".head.w"),
-                         mf.tensor(p + ".head.b"),
-                         ggml_reshape_2d(ctx, h, C, static_cast<int64_t>(L) * mT20 * B));
-        mLogits = ggml_reshape_4d(ctx, mLogits, mHeads, L, mT20, B);
-        ggml_set_name(mLogits, "logits");
-        ggml_set_output(mLogits);
-
-        ggml_build_forward_expand(mGraph, mLogits);
+        // the heads: a probability per head, lane and frame
+        ggml_tensor* logits = linear(ctx,
+                                     mf.tensor(p + ".head.w"),
+                                     mf.tensor(p + ".head.b"),
+                                     ggml_reshape_2d(ctx, h, C, static_cast<int64_t>(L) * mT20 * B));
+        mProbs = ggml_sigmoid(ctx, ggml_reshape_4d(ctx, logits, mHeads, L, mT20, B));
+        sg.output(mProbs, "probs");
 
         if (mHidden != nullptr) {
-            ggml_build_forward_expand(mGraph, mHidden);
+            sg.output(mHidden, "hidden");
         }
 
         if (mStem != nullptr) {
-            ggml_build_forward_expand(mGraph, mStem);
+            sg.output(mStem, "stem_tap");
         }
     };
 
     build();
 
     // a backend without flash attention for these shapes gets the explicit softmax
-    for (std::string bad = be.firstUnsupportedOp(mGraph); !bad.empty(); bad = be.firstUnsupportedOp(mGraph)) {
-        if (mFlashAttn && bad.find("FLASH_ATTN") != std::string::npos) {
-            mFlashAttn = false;
-        } else {
-            break;
-        }
-
-        mHidden = mStem = nullptr;
+    if (mFlashAttn && be.firstUnsupportedOp(mG->graph()).find("FLASH_ATTN") != std::string::npos) {
+        mFlashAttn = false;
         build();
     }
 
-    be.requireSupported(mGraph, "the transcriber");
-    mAlloc.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(be.get())));
-    DTT_REQUIRE(Error::OutOfMemory,
-                ggml_gallocr_alloc_graph(mAlloc.get(), mGraph),
-                "cannot allocate the compute buffer of the transcriber on %s",
-                be.name().c_str());
+    mG->checkOps("the transcriber");
+    mG->allocate("the transcriber");
 }
+
+LaneNet::~LaneNet() = default;
 
 void LaneNet::setInputs(const float* hcqt)
 {
@@ -453,47 +424,22 @@ void LaneNet::setInputs(const float* hcqt)
 void LaneNet::run(const float* hcqt)
 {
     setInputs(hcqt);
-    mBe.compute(mGraph);
+    mG->compute();
 }
 
-namespace
+void LaneNet::probs(std::vector<float>& out) const
 {
-    /**
-     * Reads a tensor back in pieces: a GPU backend stages every read in a host buffer as large as the read and keeps
-     * it (ggml-vulkan), and a tap of a batch is ~200 MB.
-     */
-    void read(ggml_tensor* t, void* out)
-    {
-        constexpr size_t PIECE = size_t {16} << 20;
-        const size_t n = ggml_nbytes(t);
-
-        for (size_t o = 0; o < n; o += PIECE) {
-            ggml_backend_tensor_get(t, static_cast<char*>(out) + o, o, std::min(PIECE, n - o));
-        }
-    }
-
-    void get(ggml_tensor* t, std::vector<float>& out)
-    {
-        DTT_CHECK(t != nullptr, "tensor was not requested");
-        out.resize(static_cast<size_t>(ggml_nelements(t)));
-        DTT_CHECK(ggml_is_contiguous(t), "%s is not contiguous", t->name);
-        read(t, out.data());
-    }
-} // namespace
-
-void LaneNet::logits(std::vector<float>& out) const
-{
-    get(mLogits, out);
+    readTensor(mProbs, out);
 }
 
 void LaneNet::hidden(std::vector<float>& out) const
 {
-    get(mHidden, out);
+    readTensor(mHidden, out);
 }
 
 void LaneNet::stem(std::vector<float>& out) const
 {
-    get(mStem, out);
+    readTensor(mStem, out);
 }
 
 } // namespace dtt

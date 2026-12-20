@@ -175,7 +175,7 @@ int main(int argc, char** argv)
             report("hidden",
                    clToTorch(v, net.channels(), net.lanes(), net.framesOut()),
                    npy::load(dir + "/win/hidden.npy"));
-            net.logits(v);
+            net.probs(v);
             const char* heads[] = {"onset", "frame", "offset", "onset2", "frame2", "offset2"};
 
             for (int h = 0; h < N_HEADS; h++) {
@@ -188,7 +188,14 @@ int main(int argc, char** argv)
                     }
                 }
 
-                report(std::string("logit_") + heads[h], o, npy::load(dir + "/win/logit_" + heads[h] + ".npy"));
+                // the reference dumps the logits
+                auto ref = npy::load(dir + "/win/logit_" + heads[h] + ".npy");
+
+                for (double& x: ref.data) {
+                    x = 1.0 / (1.0 + std::exp(-x));
+                }
+
+                report(std::string("prob_") + heads[h], o, ref);
             }
         }
 

@@ -67,7 +67,7 @@ int main(int argc, char** argv)
         // phase timing on one batch of windows from the middle of the song
         const size_t W = 128000;
         const size_t per = static_cast<size_t>(tr.net().inChannels()) * (W / 160) * tr.net().bins();
-        std::vector<float> xin(per * B), logits, hidden;
+        std::vector<float> xin(per * B), probs, hidden;
         const size_t s0 = audio.size() > W ? (audio.size() - W) / 2 : 0;
 
         for (int rep = 0; rep < 3; rep++) {
@@ -83,7 +83,7 @@ int main(int argc, char** argv)
             tr.net().run(xin.data());
             const double t_n = ms(t);
             t = clk::now();
-            tr.net().logits(logits);
+            tr.net().probs(probs);
 
             if (taps != "none") {
                 tr.net().hidden(hidden);

@@ -137,7 +137,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
     // (prepare(k+1) fills one while the network reads the other). The outputs need one set: batch k is read back only
     // after consume(k-1) has finished. The batch index is passed by value, never stored.
     struct Outputs {
-        std::vector<float> logits, hidden, stem;
+        std::vector<float> probs, hidden, stem;
     };
 
     std::vector<float> xins[2];
@@ -178,21 +178,20 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
                 continue;
             }
 
-            const float* lg = s.logits.data() + static_cast<size_t>(k) * H * L * Fw;
+            const float* probs = s.probs.data() + static_cast<size_t>(k) * H * L * Fw;
 
             for (int t = a; t < b; t++) {
                 const int f = t - g0;
                 const float wt = w[f];
 
                 for (int l = 0; l < L; l++) {
-                    const float* z = lg + (static_cast<size_t>(f) * L + l) * H;
+                    const float* pr = probs + (static_cast<size_t>(f) * L + l) * H;
 
                     for (int h = 0; h < N_HEADS; h++) {
-                        const float pr = 1.0f / (1.0f + std::exp(-z[h]));
-                        maps.m[h][static_cast<size_t>(t) * L + l] += pr * wt;
+                        maps.m[h][static_cast<size_t>(t) * L + l] += pr[h] * wt;
 
                         if (sub) {
-                            o.sub_maps->m[h][static_cast<size_t>(t) * L + l] += pr * wt;
+                            o.sub_maps->m[h][static_cast<size_t>(t) * L + l] += pr[h] * wt;
                         }
                     }
                 }
@@ -259,7 +258,7 @@ Maps Transcriber::run(const float* audio, size_t n, const RunOptions& o)
                 cons.get(); // batch k-1 accumulated: the outputs are free to overwrite
             }
 
-            mNet->logits(s.logits);
+            mNet->probs(s.probs);
 
             if (want_h) {
                 mNet->hidden(s.hidden);
