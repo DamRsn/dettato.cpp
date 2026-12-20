@@ -41,7 +41,7 @@ struct RepairerNet::W {
 
 struct RepairerNet::Graph {
     StaticGraph g;
-    int Np = 0, Qc = 0;
+    int Np = 0;
     ggml_tensor *emb = nullptr, *cf = nullptr, *ev = nullptr, *ropeC = nullptr, *ropeS = nullptr, *mask = nullptr;
     ggml_tensor* out = nullptr;
     explicit Graph(const Backend& be)
@@ -50,10 +50,9 @@ struct RepairerNet::Graph {
     }
 };
 
-RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk)
+RepairerNet::RepairerNet(const ModelFile& mf, const Backend& be)
     : mBe(be)
     , mW(std::make_unique<W>())
-    , mQChunk(query_chunk)
 {
     const std::string p = "ev";
     mD = static_cast<int>(mf.u32(p + ".d"));
@@ -266,26 +265,15 @@ ggml_tensor* RepairerNet::block(
     ggml_tensor* r = ggml_add(ctx, ggml_mul(ctx, qk, C3), ggml_mul(ctx, qkp, S3)); // [hd, 2H, Np]
     ggml_tensor* q = ggml_view_3d(ctx, r, hd, H, Np, r->nb[1], r->nb[2], 0);
     ggml_tensor* k = ggml_view_3d(ctx, r, hd, H, Np, r->nb[1], r->nb[2], H * hd * es);
-    ggml_tensor* kp = ggml_permute(ctx, k, 0, 2, 1, 3); // [hd, Np, H]
     ggml_tensor* v = ggml_view_3d(ctx, qkv, hd, H, Np, hd * es, qkv->nb[1], 4 * D * es);
-    ggml_tensor* vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3)); // [Np, hd, H]
-    const float scale = 1.0f / std::sqrt(static_cast<float>(hd));
-    ggml_tensor* att = nullptr;
-    const int Qc = std::min(Np, mQChunk);
 
-    for (int c0 = 0; c0 < Np; c0 += Qc) {
-        const int nq = std::min(Qc, Np - c0);
-        ggml_tensor* qc = ggml_view_3d(ctx, q, hd, H, nq, q->nb[1], q->nb[2], static_cast<size_t>(c0) * q->nb[2]);
-        ggml_tensor* kq = ggml_mul_mat(ctx, kp, ggml_permute(ctx, qc, 0, 2, 1, 3)); // [Np, nq, H]
-        accF32(kq);
-        kq = ggml_soft_max_ext(ctx, kq, mask, scale, 0.0f);
-        ggml_tensor* o = ggml_mul_mat(ctx, vt, kq); // [hd, nq, H]
-        accF32(o);
-        o = ggml_reshape_2d(ctx, ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3)), D, nq);
-        att = att == nullptr ? o : ggml_concat(ctx, att, o, 1);
-    }
-
-    x = ggml_add(ctx, x, linear(ctx, w.o, nullptr, att));
+    // fused softmax(q k^T / sqrt(hd) + mask) v, which never stores the scores: q, k and v go in as [hd, Np, H], the
+    // result comes back as [hd, H, Np]
+    auto bySequence = [&](ggml_tensor* t) { return ggml_permute(ctx, t, 0, 2, 1, 3); };
+    ggml_tensor* att = ggml_flash_attn_ext(
+        ctx, bySequence(q), bySequence(k), bySequence(v), mask, 1.0f / std::sqrt(static_cast<float>(hd)), 0.0f, 0.0f);
+    accF32(att);
+    x = ggml_add(ctx, x, linear(ctx, w.o, nullptr, ggml_reshape_2d(ctx, att, D, Np)));
 
     // SwiGLU feed-forward (n2's weight folded into w1)
     ggml_tensor* g = linear(ctx, w.w1, nullptr, ggml_rms_norm(ctx, x, RMS_EPS)); // [2F, Np]
@@ -300,13 +288,12 @@ std::unique_ptr<RepairerNet::Graph> RepairerNet::build(int Np)
     ggml_context* ctx = sg.ctx();
     const W& w = *mW;
     G->Np = Np;
-    G->Qc = std::min(Np, mQChunk);
     G->emb = sg.input(GGML_TYPE_F32, {mD, Np}, "emb");
     G->cf = sg.input(GGML_TYPE_F32, {N_CONT, Np}, "cont");
     G->ev = sg.input(GGML_TYPE_F32, {mNEv, Np}, "ev");
     G->ropeC = sg.input(GGML_TYPE_F32, {mHd, Np}, "rope_c");
     G->ropeS = sg.input(GGML_TYPE_F32, {mHd, Np}, "rope_s");
-    G->mask = sg.input(GGML_TYPE_F32, {Np, G->Qc}, "key_mask");
+    G->mask = sg.input(GGML_TYPE_F16, {Np, Np}, "key_mask"); // the fused attention reads a float16 mask
 
     // NoteEmbed: (embeddings + cont MLP) + evidence MLP, RMSNorm
     ggml_tensor* x = ggml_add(
@@ -347,13 +334,13 @@ void RepairerNet::run(int n,
         mG = std::move(graph);
     }
 
-    const int D = mD, hd = mHd, Qc = mG->Qc;
+    const int D = mD, hd = mHd;
     mInEmb.assign(static_cast<size_t>(D) * Np, 0.0f);
     mInCf.assign(static_cast<size_t>(N_CONT) * Np, 0.0f);
     mInEv.assign(static_cast<size_t>(mNEv) * Np, 0.0f);
     mInC.assign(static_cast<size_t>(hd) * Np, 1.0f);
     mInS.assign(static_cast<size_t>(hd) * Np, 0.0f);
-    mInMask.assign(static_cast<size_t>(Np) * Qc, 0.0f);
+    mInMask.assign(static_cast<size_t>(Np) * Np, ggml_fp32_to_fp16(0.0f));
 
     for (int i = 0; i < n; i++) {
         // inst(0) + pitch(p) + vel(v // 8)
@@ -389,9 +376,10 @@ void RepairerNet::run(int n,
     std::memcpy(mInEv.data(), ev, static_cast<size_t>(n) * mNEv * sizeof(float));
     contFeatures(n, on, dur, pitch, mInCf.data());
 
-    for (int r = 0; r < Qc; r++) {
-        for (int j = n; j < Np; j++) {
-            mInMask[static_cast<size_t>(r) * Np + j] = -std::numeric_limits<float>::infinity();
+    // no query attends to the padding
+    for (int query = 0; query < Np; query++) {
+        for (int key = n; key < Np; key++) {
+            mInMask[static_cast<size_t>(query) * Np + key] = ggml_fp32_to_fp16(-std::numeric_limits<float>::infinity());
         }
     }
 

@@ -21,10 +21,10 @@ namespace dtt::ev
  *
  * The note features (NoteEmbed's Fourier features, context_features, grid_features, the embedding lookups and the
  * rotary cos / sin of the continuous positions) are computed on the host; the two MLPs, the 9 transformer blocks and
- * the heads run as one ggml graph. A window of n notes runs padded to a bucket of 64 tokens (padded keys masked);
- * queries are processed in chunks of up to 512 so the score matrices stay small for big windows. One graph is alive at
- * a time and rebuilt when the bucket changes (the caller runs windows grouped by bucket). The constructor checks that
- * the backend can run the biggest.
+ * the heads run as one ggml graph. A window of n notes runs padded to a bucket of 64 tokens (padded keys masked). The
+ * attention is ggml's fused op, which does not store the score matrices, so the biggest windows need no more memory
+ * per note than the small ones. One graph is alive at a time and rebuilt when the bucket changes (the caller runs
+ * windows grouped by bucket). The constructor checks that the backend can run the biggest.
  */
 class RepairerNet
 {
@@ -34,13 +34,8 @@ public:
     static constexpr int N_INS = 1 + N_INS_P + N_INS_T + N_DUR; // 579 per slot
     static constexpr int N_OUT = 1 + N_DON + N_DR + N_SLOT * N_INS; // 1521: keep, don, dur, ins slot 0, ins slot 1
     static constexpr int BUCKET = 64;
-    static constexpr int Q_CHUNK = 512;
 
-    /**
-     * @param query_chunk Queries per attention chunk. A chunk's score matrix is (keys, queries) per head, so this
-     *        bounds it for the biggest windows; the outputs do not depend on it.
-     */
-    RepairerNet(const ModelFile& mf, const Backend& be, int query_chunk = Q_CHUNK);
+    RepairerNet(const ModelFile& mf, const Backend& be);
     ~RepairerNet();
     RepairerNet(const RepairerNet&) = delete;
     RepairerNet& operator=(const RepairerNet&) = delete;
@@ -79,10 +74,10 @@ private:
     struct W;
     std::unique_ptr<W> mW;
     std::unique_ptr<Graph> mG;
-    int mQChunk = Q_CHUNK;
 
     // host input buffers
-    std::vector<float> mInEmb, mInCf, mInEv, mInC, mInS, mInMask;
+    std::vector<float> mInEmb, mInCf, mInEv, mInC, mInS;
+    std::vector<ggml_fp16_t> mInMask;
 };
 
 } // namespace dtt::ev

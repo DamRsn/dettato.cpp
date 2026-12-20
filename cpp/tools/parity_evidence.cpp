@@ -768,20 +768,6 @@ int main(int argc, char** argv)
                 tensor("out don", don, W.get("out_don"));
                 tensor("out dur", dur, W.get("out_dur"));
                 tensor("out ins", ins, W.get("out_ins"));
-
-                // the query chunking (windows above 512 notes) on this window: chunks of 64 must give the same outputs
-                RepairerNet net64(mf, be, 64);
-                std::vector<float> out64;
-                net64.run(n, pitch.data(), vel.data(), onf.data(), duf.data(), evf.data(), out64);
-                std::vector<double> o512(out.begin(), out.end());
-                double mx;
-                const double r = relL2(out64.data(), o512.data(), o512.size(), &mx);
-                std::printf("  %-26s rel_l2 %.3e  max_abs %.3e  %s\n",
-                            "query chunks 64 vs 512",
-                            r,
-                            mx,
-                            r <= 1e-6 ? "ok" : "FAIL");
-                check(r <= 1e-6, "query chunking changes the outputs");
             }
 
             // every window of each variant (its own evidence): outputs, candidates, apply
