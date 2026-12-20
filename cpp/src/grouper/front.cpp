@@ -7,6 +7,7 @@
 
 #include "common.hpp"
 #include "model_file.hpp"
+#include "numeric.hpp"
 
 namespace dtt
 {
@@ -33,38 +34,6 @@ namespace
         lane = static_cast<int>(std::clamp(roundL(nr[2]) - 21, 0L, 87L));
     }
 } // namespace
-
-float roundHalf(float x)
-{
-    uint32_t u;
-    std::memcpy(&u, &x, 4);
-    const uint32_t sign = u & 0x80000000u;
-    uint32_t a = u & 0x7fffffffu;
-
-    if (a >= 0x7f800000u) {
-        return x; // inf / nan
-    }
-
-    float r;
-
-    if (a >= 0x477ff000u) { // >= 65520: overflows to inf
-        a = 0x7f800000u;
-        std::memcpy(&r, &a, 4);
-    } else if (a < 0x38800000u) { // below the smallest normal half: multiples of 2^-24
-        const float k = std::nearbyint(std::fabs(x) * 16777216.0f);
-        r = k * (1.0f / 16777216.0f);
-    } else {
-        a += 0xfffu + ((a >> 13) & 1u);
-        a &= ~0x1fffu;
-        std::memcpy(&r, &a, 4);
-    }
-
-    uint32_t v;
-    std::memcpy(&v, &r, 4);
-    v |= sign;
-    std::memcpy(&r, &v, 4);
-    return r;
-}
 
 GroupFront::GroupFront(const ModelFile& mf)
     : mHcqt(mf, "gr")

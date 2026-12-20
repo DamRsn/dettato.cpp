@@ -2,8 +2,7 @@
 
 // The grouper's decode (dettato/grouper/decode.py), in double precision on the CPU: per-window average-linkage clusters
 // chained across windows (Hungarian matching), size-weighted agglomeration of the tracklets, k-means refines,
-// small-track folding, absorb_small, track-head naming with expected credit, merging. scipy's linkage / fcluster /
-// linear_sum_assignment are ported so ties break the same way.
+// small-track folding, absorb_small, track-head naming with expected credit, merging.
 
 #include <utility>
 #include <vector>

@@ -1,5 +1,4 @@
 #include "grouper/grouper.hpp"
-#include "cpu_features.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,10 +10,6 @@
 
 #include <ggml.h>
 
-#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
-#include <immintrin.h>
-#endif
-
 #include "backend.hpp"
 #include "common.hpp"
 #include "dsp/resample.hpp"
@@ -23,6 +18,7 @@
 #include "grouper/retune.hpp"
 #include "log.hpp"
 #include "model_file.hpp"
+#include "numeric.hpp"
 #include "parallel.hpp"
 #include "transcriber/transcriber.hpp"
 
@@ -46,13 +42,11 @@ namespace
     };
 
     /**
-     * A transcriber pass's taps gathered per note while the windows stream, in the reference's arithmetic.
+     * A transcriber pass's taps gathered per note while the windows stream.
      *
-     * Transcriber.run accumulates the Hann-weighted taps per frame in float16 (buf += (v w).half(), then
-     * buf /= wsum.half()), and gather averages those float16 values per note in float32. Here every (frame, lane) a
-     * note reads gets a float16 accumulator when a window first touches it; when the transcriber reports the frame
-     * final it is divided, handed to the notes that read it (in frame order, as gather's loop adds them) and freed.
-     * Memory is bounded by the frames in flight, not by the song.
+     * Every (frame, lane) a note reads gets an accumulator for the Hann-weighted taps when a window first touches it;
+     * when the transcriber reports the frame final it is divided by the weight sum, handed to the notes that read it
+     * and freed. Memory is bounded by the frames in flight, not by the song.
      */
     class GatherSink : public TapSink
     {
@@ -113,7 +107,7 @@ namespace
                     const float* src = data + (static_cast<size_t>(t - g0) * L + l) * C;
 
                     for (int c = 0; c < C; c++) {
-                        buf[c] = roundHalf(buf[c] + roundHalf(src[c] * wt));
+                        buf[c] += src[c] * wt;
                     }
                 }
             }
@@ -126,16 +120,16 @@ namespace
             for (int t = t0; t < t1; t++) {
                 // the hop-0.5 layout's own weight sum (the run's wsum when every window runs; with a window subset only
                 // the frames whose covering windows all ran are read, and those need the full sum)
-                const float wsh = roundHalf(std::max(mWs[t], 1e-6f));
+                const float wsum = std::max(mWs[t], 1e-6f);
 
-                // the frame's averaged taps (float16 / float16), for the lanes notes read
+                // the frame's averaged taps, for the lanes notes read
                 for (auto* bufs: {&mBufH, &mBufS}) {
                     for (int l = 0; l < mL; l++) {
                         auto it = bufs->find(static_cast<int64_t>(t) * mL + l);
 
                         if (it != bufs->end()) {
                             for (float& v: it->second) {
-                                v = roundHalf(v / wsh);
+                                v = roundToHalf(v / wsum); // float16, as the store keeps them
                             }
                         }
                     }
@@ -211,10 +205,10 @@ namespace
         std::vector<int> mT0;
         std::vector<float> mX0, mA1, mA2; // per-note float32 accumulators
         std::vector<uint8_t> mNeed; // (T, L): bit 1 = H read, bit 2 = S read
-        std::unordered_map<int64_t, std::vector<float>> mBufH, mBufS; // frames in flight, float16 values
+        std::unordered_map<int64_t, std::vector<float>> mBufH, mBufS; // frames in flight
     };
 
-    /** core.song_windows: [(t0, note indices)] over onsets `on` (sorted, float32; compared in float64 like numpy). */
+    /** core.song_windows: [(t0, note indices)] over the sorted onsets `on`. */
     std::vector<std::pair<double, std::vector<int>>>
         songWindows(const std::vector<float>& on, double W, double hop, int nmax)
     {
@@ -471,7 +465,7 @@ namespace
             }
         }
 
-        // 12 scalars per note (core.gather; float32 arithmetic, torch's float64-accumulated cumsum)
+        // 12 scalars per note (core.gather)
         auto csum = [&](int h) {
             std::vector<float> cs(static_cast<size_t>(T + 1) * L, 0.0f);
 
@@ -539,97 +533,31 @@ namespace
                 out.feat[r * C + c] = static_cast<int8_t>(std::clamp(std::nearbyint(x[c] / sc), -127.0f, 127.0f));
             }
 
-            out.fsc[r] = roundHalf(sc);
+            out.fsc[r] = roundToHalf(sc);
         }
     }
 
-    /** float16 bits of a value that is exactly representable in float16 (the store's values are). */
-    inline uint16_t halfBits(float h)
+    /** n accumulated values divided by their weight sum, as float16: the form the store keeps its vectors in. */
+    std::vector<ggml_fp16_t> averagedHalf(const float* sum, float weight_sum, size_t n)
     {
-        return ggml_fp32_to_fp16(h);
-    }
+        std::vector<float> mean(sum, sum + n);
 
-    inline float halfValue(uint16_t b)
-    {
-        return ggml_fp16_to_fp32(b);
-    }
-
-    // dst = f16(f32(dst) + f16(src * w)) and dst = f16(f32(dst) / d) over n values: the reference's float16
-    // accumulation and division (torch adds / divides float16 tensors through float32, rounding to nearest even). F16C
-    // when the CPU has it (the same rounding), else scalar.
-    void accumScalar(uint16_t* dst, const float* src, float w, size_t n)
-    {
-        for (size_t i = 0; i < n; i++) {
-            dst[i] = halfBits(roundHalf(halfValue(dst[i]) + roundHalf(src[i] * w)));
-        }
-    }
-
-    void divScalar(uint16_t* dst, const uint16_t* src, float d, size_t n)
-    {
-        for (size_t i = 0; i < n; i++) {
-            dst[i] = halfBits(roundHalf(halfValue(src[i]) / d));
-        }
-    }
-#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
-    __attribute__((target("avx,f16c"))) void accumF16C(uint16_t* dst, const float* src, float w, size_t n)
-    {
-        const __m256 wv = _mm256_set1_ps(w);
-        size_t i = 0;
-
-        for (; i + 8 <= n; i += 8) {
-            const __m256 x = _mm256_cvtph_ps(
-                _mm256_cvtps_ph(_mm256_mul_ps(_mm256_loadu_ps(src + i), wv), _MM_FROUND_TO_NEAREST_INT));
-            const __m256 d = _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + i)));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i),
-                             _mm256_cvtps_ph(_mm256_add_ps(d, x), _MM_FROUND_TO_NEAREST_INT));
+        for (float& v: mean) {
+            v /= weight_sum;
         }
 
-        accumScalar(dst + i, src + i, w, n - i);
+        std::vector<ggml_fp16_t> half(n);
+        ggml_fp32_to_fp16_row(mean.data(), half.data(), static_cast<int64_t>(n));
+        return half;
     }
-
-    __attribute__((target("avx,f16c"))) void divF16C(uint16_t* dst, const uint16_t* src, float dv, size_t n)
-    {
-        const __m256 d = _mm256_set1_ps(dv);
-        size_t i = 0;
-
-        for (; i + 8 <= n; i += 8) {
-            const __m256 x = _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i),
-                             _mm256_cvtps_ph(_mm256_div_ps(x, d), _MM_FROUND_TO_NEAREST_INT));
-        }
-
-        divScalar(dst + i, src + i, dv, n - i);
-    }
-
-    const bool HAVE_F16C = cpu::hasAvx() && cpu::hasF16c();
-    inline void accumHalf(uint16_t* dst, const float* src, float w, size_t n)
-    {
-        HAVE_F16C ? accumF16C(dst, src, w, n) : accumScalar(dst, src, w, n);
-    }
-
-    inline void divHalf(uint16_t* dst, const uint16_t* src, float d, size_t n)
-    {
-        HAVE_F16C ? divF16C(dst, src, d, n) : divScalar(dst, src, d, n);
-    }
-#else
-    inline void accumHalf(uint16_t* dst, const float* src, float w, size_t n)
-    {
-        accumScalar(dst, src, w, n);
-    }
-
-    inline void divHalf(uint16_t* dst, const uint16_t* src, float d, size_t n)
-    {
-        divScalar(dst, src, d, n);
-    }
-#endif
 
     /**
      * The taps of the transcriber pass, kept for the grouper (Grouper::makeStoreSink).
      *
      * Of every window it sees, it uses only the ones a hop-0.5 pass runs (start a multiple of half a window: g0 a
-     * multiple of Fw / 2), with its own weight sum over them, and accumulates per (frame, lane) exactly like GatherSink
-     * (all lanes, while the frame is in flight, as float16 bits). When the pass reports frames final, they are divided
-     * by the float16 weight sum, and from the final maps a candidate set is kept: H at (t, lane) when an onset of
+     * multiple of Fw / 2), with its own weight sum over them, and accumulates per (frame, lane) like GatherSink (all
+     * lanes, while the frame is in flight). When the pass reports frames final, from the final maps a candidate set is
+     * kept, divided by the weight sum, as float16: H at (t, lane) when an onset of
      * either voice (>= on_th) lies within [t - SPAN_CAP + 1 - delta, t + delta] at that lane and either an onset lies
      * within the stem reach or a frame probability >= fr_th lies within [t - delta, t + delta]; S at (t, lane) when an
      * onset lies within [t - STEM_SPAN + 1 - delta, t + delta]. Everything else is dropped, so the store grows with the
@@ -684,20 +612,24 @@ namespace
             }
 
             const size_t per = static_cast<size_t>(2) * L * C;
-            std::vector<uint16_t*> dst(b - a);
+            std::vector<float*> dst(b - a);
 
             for (int t = a; t < b; t++) {
-                std::vector<uint16_t>& blk = mLive[t];
+                std::vector<float>& blk = mLive[t];
 
                 if (blk.empty()) {
-                    blk.assign(per, halfBits(0.0f));
+                    blk.assign(per, 0.0f);
                 }
 
                 dst[t - a] = blk.data() + static_cast<size_t>(tap) * L * C;
             }
 
             parallelFor(b - a, mThreads, [&](int k) {
-                accumHalf(dst[k], data + static_cast<size_t>(a + k - g0) * L * C, w[k], static_cast<size_t>(L) * C);
+                const float* src = data + static_cast<size_t>(a + k - g0) * L * C;
+
+                for (size_t i = 0; i < static_cast<size_t>(L) * C; i++) {
+                    dst[k][i] += src[i] * w[k];
+                }
             });
         }
 
@@ -722,24 +654,18 @@ namespace
                 }
             }
 
-            // the frames' averaged taps (float16 / float16, as Transcriber.run divides them)
+            // the frames' accumulated taps wait for the decision below
             for (int t = t0; t < t1; t++) {
-                std::vector<uint16_t> blk;
+                std::vector<float> blk;
                 auto it = mLive.find(t);
 
                 if (it != mLive.end()) {
                     blk = std::move(it->second);
                     mLive.erase(it);
                 } else {
-                    blk.assign(static_cast<size_t>(2) * L * mC, halfBits(0.0f));
+                    blk.assign(static_cast<size_t>(2) * L * mC, 0.0f);
                 }
 
-                // divided (float16 / float16(wsum)) only for the lanes that are kept, at the decision below
-                if (static_cast<int>(mWsh.size()) <= t) {
-                    mWsh.resize(t + 1, 1.0f);
-                }
-
-                mWsh[t] = roundHalf(std::max(t < static_cast<int>(mWs.size()) ? mWs[t] : 0.0f, 1e-6f));
                 mPend.emplace(t, std::move(blk));
             }
 
@@ -770,7 +696,8 @@ namespace
                     continue;
                 }
 
-                const std::vector<uint16_t>& blk = it->second;
+                const std::vector<float>& blk = it->second;
+                const float wsum = std::max(t < static_cast<int>(mWs.size()) ? mWs[t] : 0.0f, 1e-6f);
 
                 for (int l = 0; l < L; l++) {
                     const bool evH = mLast[l] >= t - SPAN_CAP + 1 - mP.delta;
@@ -784,15 +711,11 @@ namespace
                     const int64_t key = static_cast<int64_t>(t) * L + l;
 
                     if (evH && (evS || active)) {
-                        std::vector<uint16_t> v(mC);
-                        divHalf(v.data(), blk.data() + static_cast<size_t>(l) * mC, mWsh[t], mC);
-                        mH.emplace(key, std::move(v));
+                        mH.emplace(key, averagedHalf(blk.data() + static_cast<size_t>(l) * mC, wsum, mC));
                     }
 
                     if (evS) {
-                        std::vector<uint16_t> v(mC);
-                        divHalf(v.data(), blk.data() + (static_cast<size_t>(L) + l) * mC, mWsh[t], mC);
-                        mS.emplace(key, std::move(v));
+                        mS.emplace(key, averagedHalf(blk.data() + (static_cast<size_t>(L) + l) * mC, wsum, mC));
                     }
                 }
 
@@ -803,8 +726,8 @@ namespace
         }
 
         /** The stored float16 values of H / S at (t, lane), or null. */
-        const uint16_t* hidden(int t, int l) const { return find(mH, t, l); }
-        const uint16_t* stem(int t, int l) const { return find(mS, t, l); }
+        const ggml_fp16_t* hidden(int t, int l) const { return find(mH, t, l); }
+        const ggml_fp16_t* stem(int t, int l) const { return find(mS, t, l); }
         bool complete() const { return mT > 0 && mDecided >= mT; }
         bool sawBothTaps() const { return mSawH && mSawS; }
         int frames() const { return mT; }
@@ -816,7 +739,7 @@ namespace
         const std::vector<float>& wsum() const { return mWs; }
 
     private:
-        const uint16_t* find(const std::unordered_map<int64_t, std::vector<uint16_t>>& m, int t, int l) const
+        const ggml_fp16_t* find(const std::unordered_map<int64_t, std::vector<ggml_fp16_t>>& m, int t, int l) const
         {
             auto it = m.find(static_cast<int64_t>(t) * mL + l);
             return it == m.end() ? nullptr : it->second.data();
@@ -826,10 +749,10 @@ namespace
         int mThreads; // for the accumulation
         int mC = 0, mL = 0, mFw = 0, mT = 0, mDecided = 0, mScanned = 0;
         bool mSawH = false, mSawS = false;
-        std::vector<float> mWs, mWsh, mOn, mFr;
+        std::vector<float> mWs, mOn, mFr;
         std::vector<int> mLast;
-        std::map<int, std::vector<uint16_t>> mLive, mPend;
-        std::unordered_map<int64_t, std::vector<uint16_t>> mH, mS;
+        std::map<int, std::vector<float>> mLive, mPend; // the accumulated taps of frames in flight / to decide
+        std::unordered_map<int64_t, std::vector<ggml_fp16_t>> mH, mS;
     };
 } // namespace
 
@@ -883,11 +806,11 @@ GroupFeatures Grouper::featuresFromStore(const float* y,
 
     metaFromMaps(out, g, notes_y, maps2, tr);
 
-    // the taps of every note the store holds, gathered as GatherSink does (frame order, float32 sums)
+    // the taps of every note the store holds
     const int C = g.C;
     std::vector<float> X(static_cast<size_t>(g.N) * N_TAPS * C, 0.0f); // (n, 3, C), before the quantisation
     std::vector<int> missing;
-    std::vector<float> a1(C), a2(C);
+    std::vector<float> row(C);
 
     for (int i = 0; i < g.N; i++) {
         const Span& s = g.sp[i];
@@ -906,36 +829,27 @@ GroupFeatures Grouper::featuresFromStore(const float* y,
             continue;
         }
 
-        std::fill(a1.begin(), a1.end(), 0.0f);
-        std::fill(a2.begin(), a2.end(), 0.0f);
+        // H at the onset, the mean of H over the note, the mean of S over the attack
         float* x = X.data() + static_cast<size_t>(i) * N_TAPS * C;
 
         for (int t = s.t0; t < s.lim1; t++) {
-            const uint16_t* h = st->hidden(t, s.lane);
+            ggml_fp16_to_fp32_row(st->hidden(t, s.lane), row.data(), C);
+
+            if (t == s.t0) {
+                std::copy(row.begin(), row.end(), x);
+            }
 
             for (int c = 0; c < C; c++) {
-                const float v = halfValue(h[c]);
-                a1[c] += v;
-
-                if (t == s.t0) {
-                    x[c] = v;
-                }
+                x[C + c] += row[c] / static_cast<float>(s.lim1 - s.t0);
             }
         }
 
         for (int t = s.t0; t < s.lim2; t++) {
-            const uint16_t* h = st->stem(t, s.lane);
+            ggml_fp16_to_fp32_row(st->stem(t, s.lane), row.data(), C);
 
             for (int c = 0; c < C; c++) {
-                a2[c] += halfValue(h[c]);
+                x[2 * C + c] += row[c] / static_cast<float>(s.lim2 - s.t0);
             }
-        }
-
-        const float c1 = static_cast<float>(s.lim1 - s.t0), c2 = static_cast<float>(s.lim2 - s.t0);
-
-        for (int c = 0; c < C; c++) {
-            x[C + c] = a1[c] / c1;
-            x[2 * C + c] = a2[c] / c2;
         }
     }
 
@@ -1114,7 +1028,7 @@ GroupPredictions
                     const int tap = c / mNet->tapDim();
                     const float v = static_cast<float>(f.feat[static_cast<size_t>(rows[j]) * TD + c])
                                     * f.fsc[static_cast<size_t>(rows[j]) * N_TAPS + tap];
-                    ft[static_cast<size_t>(j) * TD + c] = roundHalf(v); // collate holds the taps as float16
+                    ft[static_cast<size_t>(j) * TD + c] = roundToHalf(v); // collate holds the taps as float16
                 }
             }
 
@@ -1140,38 +1054,25 @@ GroupPredictions
             for (int j = 0; j < m; j++) {
                 const float* o = heads.data() + (static_cast<size_t>(k) * mMaxNotes + j) * OD;
 
-                // softmax of the instrument logits (float32)
-                float mx = -INFINITY;
-
-                for (int c = 0; c < K; c++) {
-                    mx = std::max(mx, o[c]);
-                }
-
+                // softmax of the instrument logits
                 std::vector<float> p(K), e(E);
-                double s = 0;
+                const float mx = *std::max_element(o, o + K);
 
                 for (int c = 0; c < K; c++) {
                     p[c] = std::exp(o[c] - mx);
-                    s += p[c];
                 }
 
-                const float sf = static_cast<float>(s);
+                const float sum = std::accumulate(p.begin(), p.end(), 0.0f);
 
-                for (int c = 0; c < K; c++) {
-                    p[c] /= sf;
+                for (float& v: p) {
+                    v /= sum;
                 }
 
-                // F.normalize of the embedding
-                double ss = 0;
+                // the embedding as a unit vector
+                const float norm = std::max(std::sqrt(std::inner_product(o + K, o + K + E, o + K, 0.0f)), 1e-12f);
 
                 for (int c = 0; c < E; c++) {
-                    ss += static_cast<double>(o[K + c]) * o[K + c];
-                }
-
-                const float nn = std::max(static_cast<float>(std::sqrt(ss)), 1e-12f);
-
-                for (int c = 0; c < E; c++) {
-                    e[c] = o[K + c] / nn;
+                    e[c] = o[K + c] / norm;
                 }
 
                 const int i = sel[j];
@@ -1179,21 +1080,21 @@ GroupPredictions
 
                 for (int c = 0; c < K; c++) {
                     acc[static_cast<size_t>(i) * K + c] += static_cast<double>(p[c] * wv);
-                    gw.probs[static_cast<size_t>(j) * K + c] = roundHalf(p[c]);
+                    gw.probs[static_cast<size_t>(j) * K + c] = roundToHalf(p[c]);
                 }
 
                 wsum[i] += wv;
 
                 for (int c = 0; c < E; c++) {
                     eacc[static_cast<size_t>(i) * E + c] += static_cast<double>(e[c] * wv);
-                    gw.emb[static_cast<size_t>(j) * E + c] = roundHalf(e[c]);
+                    gw.emb[static_cast<size_t>(j) * E + c] = roundToHalf(e[c]);
                 }
 
                 if (wv > best[i]) {
                     const float* hh = hidden.data() + (static_cast<size_t>(k) * mMaxNotes + j) * D;
 
                     for (int c = 0; c < D; c++) {
-                        P.h[static_cast<size_t>(i) * D + c] = roundHalf(hh[c]);
+                        P.h[static_cast<size_t>(i) * D + c] = roundToHalf(hh[c]);
                     }
 
                     best[i] = wv;
@@ -1218,44 +1119,12 @@ GroupPredictions
             P.probs[static_cast<size_t>(i) * K + c] = static_cast<float>(acc[static_cast<size_t>(i) * K + c] / ws);
         }
 
-        // np.linalg.norm (pairwise sum of 32 squares)
+        // the mean embedding as a unit vector
         const double* e = eacc.data() + static_cast<size_t>(i) * E;
-        std::vector<double> sq(E);
+        const double norm = std::max(std::sqrt(std::inner_product(e, e + E, e, 0.0)), 1e-9);
 
         for (int c = 0; c < E; c++) {
-            sq[c] = e[c] * e[c];
-        }
-
-        double r8[8] = {0}, nrm2 = 0;
-
-        if (E >= 8 && E <= 128) {
-            for (int c = 0; c < 8; c++) {
-                r8[c] = sq[c];
-            }
-
-            int c = 8;
-
-            for (; c < E - (E % 8); c += 8) {
-                for (int q = 0; q < 8; q++) {
-                    r8[q] += sq[c + q];
-                }
-            }
-
-            nrm2 = ((r8[0] + r8[1]) + (r8[2] + r8[3])) + ((r8[4] + r8[5]) + (r8[6] + r8[7]));
-
-            for (; c < E; c++) {
-                nrm2 += sq[c];
-            }
-        } else {
-            for (int c = 0; c < E; c++) {
-                nrm2 += sq[c];
-            }
-        }
-
-        const double nn = std::max(std::sqrt(0.0 + nrm2), 1e-9);
-
-        for (int c = 0; c < E; c++) {
-            P.emb[static_cast<size_t>(i) * E + c] = static_cast<float>(e[c] / nn);
+            P.emb[static_cast<size_t>(i) * E + c] = static_cast<float>(e[c] / norm);
         }
     }
 

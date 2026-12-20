@@ -81,7 +81,4 @@ private:
     int mK = 200;
 };
 
-/** float -> float16 -> float, round to nearest even (numpy / torch .astype(float16)). */
-float roundHalf(float x);
-
 } // namespace dtt
