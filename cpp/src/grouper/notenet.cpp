@@ -37,7 +37,7 @@ struct NoteNet::Graph {
     ggml_tensor *pitch = nullptr, *rowOn = nullptr, *csOn = nullptr, *csOff = nullptr, *len = nullptr,
                 *csZero = nullptr;
     ggml_tensor *cosv = nullptr, *sinv = nullptr, *mask = nullptr;
-    ggml_tensor *heads = nullptr, *hidden = nullptr;
+    ggml_tensor *probs = nullptr, *emb = nullptr, *hidden = nullptr;
 };
 
 namespace
@@ -46,6 +46,7 @@ namespace
     constexpr int MAX_NODES = 4096;
     constexpr float LN_EPS = 1e-5f; // nn.LayerNorm
     constexpr float LN2D_EPS = 1e-6f; // model.py LayerNorm2d
+    constexpr float UNIT_EPS = 1e-24f; // added to a vector's mean square before it is scaled to unit length
     constexpr int N_SCAL = 11;
 
     ggml_tensor* mlp2(ggml_context* ctx, const ModelFile& mf, const std::string& p, ggml_tensor* x)
@@ -292,9 +293,17 @@ std::unique_ptr<NoteNet::Graph> NoteNet::build(int B, int N, int Tf)
 
     G->hidden =
         ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, x, LN_EPS), mf.tensor("gr.ln_out.w")), mf.tensor("gr.ln_out.b"));
-    G->heads = linear(ctx, mf.tensor("gr.heads.w"), mf.tensor("gr.heads.b"), G->hidden);
+
+    // the heads' rows: the instrument logits, the embedding, keep (not read). Out go the instruments' probabilities
+    // and the embedding at unit length: x / |x| = rms_norm(x) / sqrt(E)
+    ggml_tensor* heads = linear(ctx, mf.tensor("gr.heads.w"), mf.tensor("gr.heads.b"), G->hidden);
+    ggml_tensor* inst = ggml_cont(ctx, ggml_view_2d(ctx, heads, mK, NB, heads->nb[1], 0));
+    ggml_tensor* emb = ggml_cont(ctx, ggml_view_2d(ctx, heads, mE, NB, heads->nb[1], mK * ggml_element_size(heads)));
+    G->probs = ggml_soft_max(ctx, inst);
+    G->emb = ggml_scale(ctx, ggml_rms_norm(ctx, emb, UNIT_EPS), 1.0f / std::sqrt(static_cast<float>(mE)));
     sg.output(G->hidden, "h");
-    sg.output(G->heads, "heads");
+    sg.output(G->probs, "probs");
+    sg.output(G->emb, "emb");
     sg.checkOps(NAME);
     return G;
 }
@@ -487,9 +496,14 @@ void NoteNet::run(const Inputs& in)
     g.g->compute();
 }
 
-void NoteNet::heads(std::vector<float>& out) const
+void NoteNet::probs(std::vector<float>& out) const
 {
-    readTensor(mG->heads, out);
+    readTensor(mG->probs, out);
+}
+
+void NoteNet::embeddings(std::vector<float>& out) const
+{
+    readTensor(mG->emb, out);
 }
 
 void NoteNet::hidden(std::vector<float>& out) const

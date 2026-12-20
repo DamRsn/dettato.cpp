@@ -933,7 +933,7 @@ Grouper::Retune Grouper::retune(const float* x16, size_t n) const
 GroupPredictions
     Grouper::predict(const float* y, size_t n, const GroupFeatures& f, const std::function<bool(float)>& progress) const
 {
-    const int N = f.n, K = mNet->nInst(), E = mNet->embDim(), D = mNet->d(), OD = mNet->outDim();
+    const int N = f.n, K = mNet->nInst(), E = mNet->embDim(), D = mNet->d();
     const int TD = N_TAPS * mNet->tapDim();
     GroupPredictions P;
     P.n = N;
@@ -971,7 +971,7 @@ GroupPredictions
         eacc(static_cast<size_t>(N) * E, 0.0);
     P.h.assign(static_cast<size_t>(N) * D, 0.0f);
     NoteNet::Inputs in;
-    std::vector<float> heads, hidden;
+    std::vector<float> probs, embs, hidden;
 
     for (size_t bi = 0; bi < jobs.size(); bi += mBatch) {
         const int nb = static_cast<int>(std::min<size_t>(mBatch, jobs.size() - bi));
@@ -1036,7 +1036,8 @@ GroupPredictions
         });
 
         mNet->run(in);
-        mNet->heads(heads);
+        mNet->probs(probs);
+        mNet->embeddings(embs);
         mNet->hidden(hidden);
 
         // aggregate (Grouper.predict): centre-weighted means, h of the most central window
@@ -1052,29 +1053,9 @@ GroupPredictions
             const float t0f = static_cast<float>(t0), Wf = static_cast<float>(W);
 
             for (int j = 0; j < m; j++) {
-                const float* o = heads.data() + (static_cast<size_t>(k) * mMaxNotes + j) * OD;
-
-                // softmax of the instrument logits
-                std::vector<float> p(K), e(E);
-                const float mx = *std::max_element(o, o + K);
-
-                for (int c = 0; c < K; c++) {
-                    p[c] = std::exp(o[c] - mx);
-                }
-
-                const float sum = std::accumulate(p.begin(), p.end(), 0.0f);
-
-                for (float& v: p) {
-                    v /= sum;
-                }
-
-                // the embedding as a unit vector
-                const float norm = std::max(std::sqrt(std::inner_product(o + K, o + K + E, o + K, 0.0f)), 1e-12f);
-
-                for (int c = 0; c < E; c++) {
-                    e[c] = o[K + c] / norm;
-                }
-
+                const size_t row = static_cast<size_t>(k) * mMaxNotes + j;
+                const float* p = probs.data() + row * K;
+                const float* e = embs.data() + row * E;
                 const int i = sel[j];
                 const float wv = std::clamp(1.0f - std::abs((on_all[i] - t0f) / Wf - 0.5f) * 2.0f, 0.05f, 1.0f);
 
@@ -1091,7 +1072,7 @@ GroupPredictions
                 }
 
                 if (wv > best[i]) {
-                    const float* hh = hidden.data() + (static_cast<size_t>(k) * mMaxNotes + j) * D;
+                    const float* hh = hidden.data() + row * D;
 
                     for (int c = 0; c < D; c++) {
                         P.h[static_cast<size_t>(i) * D + c] = roundToHalf(hh[c]);

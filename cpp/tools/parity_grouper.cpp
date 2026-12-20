@@ -697,43 +697,37 @@ int main(int argc, char** argv)
             const double tol_net = gpu ? -1 : g_tol;
             net.hidden(v);
             report("h (ln_out)", v, npy::load(wd + "/h.npy"), tol_net, nd);
-            net.heads(v);
-            const int K = net.nInst(), E = net.embDim(), OD = net.outDim();
-            std::vector<float> inst(static_cast<size_t>(nr) * K), emb(static_cast<size_t>(nr) * E), keep(nr);
 
-            for (int j = 0; j < nr; j++) {
-                const float* o = v.data() + static_cast<size_t>(j) * OD;
-                double ss = 0;
-
-                for (int c = 0; c < E; c++) {
-                    ss += static_cast<double>(o[K + c]) * o[K + c];
-                }
-
-                for (int c = 0; c < K; c++) {
-                    inst[static_cast<size_t>(j) * K + c] = o[c];
-                }
-
-                for (int c = 0; c < E; c++) {
-                    emb[static_cast<size_t>(j) * E + c] = static_cast<float>(o[K + c] / std::max(std::sqrt(ss), 1e-12));
-                }
-
-                keep[j] = o[K + E];
-            }
-
-            report("inst logits", inst, npy::load(wd + "/inst.npy"), tol_net, inst.size());
-            report("emb", emb, npy::load(wd + "/emb.npy"), tol_net, emb.size());
-            report("keep", keep, npy::load(wd + "/keep.npy"), tol_net, keep.size());
-
-            // the argmax of the instrument logits
-            const auto ir = npy::load(wd + "/inst.npy");
+            // the instruments' probabilities against the softmax of the reference's logits; the unit embeddings
+            const int K = net.nInst(), E = net.embDim();
+            std::vector<float> inst, emb;
+            net.probs(inst);
+            net.embeddings(emb);
+            inst.resize(static_cast<size_t>(nr) * K);
+            emb.resize(static_cast<size_t>(nr) * E);
+            auto inst_ref = npy::load(wd + "/inst.npy");
             int agree = 0;
 
             for (int j = 0; j < nr; j++) {
+                double* row = inst_ref.data.data() + static_cast<size_t>(j) * K;
+                const double mx = *std::max_element(row, row + K);
+                double sum = 0;
+
+                for (int c = 0; c < K; c++) {
+                    row[c] = std::exp(row[c] - mx);
+                    sum += row[c];
+                }
+
+                for (int c = 0; c < K; c++) {
+                    row[c] /= sum;
+                }
+
                 const float* a = inst.data() + static_cast<size_t>(j) * K;
-                const double* b = ir.data.data() + static_cast<size_t>(j) * K;
-                agree += (std::max_element(a, a + K) - a) == (std::max_element(b, b + K) - b);
+                agree += (std::max_element(a, a + K) - a) == (std::max_element(row, row + K) - row);
             }
 
+            report("inst probabilities", inst, inst_ref, tol_net, inst.size());
+            report("emb", emb, npy::load(wd + "/emb.npy"), tol_net, emb.size());
             std::printf("  instrument argmax agreement %d / %d\n", agree, nr);
         }
 

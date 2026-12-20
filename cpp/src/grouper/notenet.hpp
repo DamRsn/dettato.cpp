@@ -4,7 +4,7 @@
 // padded, masked). The CPU prepares the front end and the per-note readers' inputs (front.hpp); the graph runs
 // LaneFront (stem conv, occupancy conv, 6 LBlocks, 2 LanePitchAttn, the read at each note), the HDemix / Prof / feat /
 // s15 MLPs, the pitch embedding, ln_in, 7 transformer blocks with rotary positions on onset time,
-// ln_out and the note heads.
+// ln_out and the note heads, with the softmax of the instrument logits and the embedding at unit length.
 //
 // Layout: LaneFront runs channels-last, ne [C, lane, frame, window]; note tensors are ne [d, note, window].
 
@@ -39,7 +39,6 @@ public:
     int ts() const { return mTs; }
     int nInst() const { return mK; }
     int embDim() const { return mE; }
-    int outDim() const { return mK + mE + 1; }
     int hdIn() const { return mHdIn; }
     int profIn() const { return mProfIn; }
     int nTaps() const { return mNTaps; }
@@ -92,8 +91,12 @@ public:
     /** Frees the graph and its compute buffer; the next run() builds them again. */
     void release();
 
-    /** After run(): ne [outDim, N, B] (inst logits, raw emb, keep) and ne [d, N, B] (the ln_out output "h"). */
-    void heads(std::vector<float>& out) const;
+    /**
+     * After run(): the instrument probabilities, ne [nInst, N, B]; the embeddings as unit vectors, ne [embDim, N, B];
+     * the ln_out output "h", ne [d, N, B].
+     */
+    void probs(std::vector<float>& out) const;
+    void embeddings(std::vector<float>& out) const;
     void hidden(std::vector<float>& out) const;
 
 private:
