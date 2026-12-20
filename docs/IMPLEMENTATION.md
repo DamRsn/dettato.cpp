@@ -12,6 +12,8 @@ resampler).
   with the torch weight (out, in) stored as it is. Keep that matmul 2D (`ggml_reshape_2d(x, C, n)`); reshaped to 3D or 4D
   it becomes a batched matmul, about 40 % slower on Vulkan. Biases that vary per lane go on a 3D view of the 2D result.
 - `linear()` in graph.hpp is mul_mat + `ggml_prec_set_acc(y, GGML_PREC_F32)` + the bias.
+- Every network builds its graphs with `StaticGraph` (graph.hpp): the transcriber's and the repairer's once per size,
+  the grouper's once per call, the drum model's for the song at hand, one after another on a shared compute buffer.
 
 ## Fewer elementwise passes
 
@@ -33,14 +35,16 @@ exact form, `ggml_gelu` is the tanh approximation).
   matrix, built in the graph from its taps and the stored shift tensor `tr.pmix_S`.
 - **Bidirectional GRU** over a window's frames: both directions in one batched matmul per step (the reverse direction
   reads a time-reversed copy via `ggml_get_rows`), the outputs written with a `ggml_set_rows` chain so each step depends
-  on the last and a GPU cannot reorder them. About 20 graph nodes per step: fine for a 200-frame window. Song-length
-  recurrences (the drum model's, thousands of steps) run on the host instead, with the input projections in ggml
-  (`drums/gru_host.cpp`).
+  on the last and a GPU cannot reorder them. About 20 graph nodes per step: fine for a 200-frame window. The drum
+  model's recurrences run on the host instead (`drums/gru_host.cpp`), with their input projections in ggml: its
+  song-length GRUs are thousands of steps, and its band GRU, 20 steps for every frame, would be ~700 nodes that are
+  each a thread barrier on the CPU backend.
 - **Attention**: q/k/v are views of one qkv matmul, rotary embeddings with `ggml_rope_ext` NEOX mode on a 3D view (some
   backends only rope 3D). On a GPU, `ggml_flash_attn_ext` with the mask cast to f16 in the graph (Vulkan needs an f16
   mask and a head size that is a multiple of 8, hence the padding to 48); otherwise `ggml_soft_max_ext` with an f32
   mask broadcast over the heads. The graph build checks every op against the backend and rebuilds with the explicit path
-  if flash attention is missing.
+  if flash attention is missing. The repairer's and the drum model's attention are the fused op on every backend: their
+  masks are 0 or -inf, or absent, which float16 holds exactly, and the scores of a long sequence are never stored.
 - Rotary embeddings with continuous positions (the evidence repairer's onset times) cannot use `ggml_rope`, which takes
   integer positions: cos / sin are computed on the host and the rotation is views + mul + add.
 
@@ -63,9 +67,18 @@ through `TapSink`s as the windows stream past, instead of a whole-song tensor:
 
 ## Host code
 
-What does not run in a graph is plain C++ on the standard library: `std::exp`, `std::erf`, `std::stable_sort`, sums in
-double. It follows the Python package's maths, not its arithmetic: the results agree with the package within a
-tolerance (`docs/PARITY.md`), not bit for bit. A few things worth knowing:
+What runs on the host: the front ends (the STFTs, the filterbanks, the grouper's PCEN and its readers' inputs, the drum
+features), the drum model's recurrences, and the decodes (peak picking, the repairer's candidates, the grouper's
+clustering). Everything between them is in a graph, down to the last sigmoid and softmax.
+
+The filterbanks are not matmuls in a graph, though they are matrix products: their input is a power spectrum, which
+spans more decades than float16 holds, and ggml-vulkan rounds a matmul's inputs through float16. With an identity
+matrix, v1.0.0 on an RTX 5060 returns 0 for 1e-9, 1.2344 for 1.2345678 and 65504 for 1e5. On the host they are sparse
+rows in float32, computed for the next batch of windows while the device runs the current one.
+
+The host code is plain C++ on the standard library: `std::exp`, `std::erf`, `std::stable_sort`, sums in double. It
+follows the Python package's maths, not its arithmetic: the results agree with the package within a tolerance
+(`docs/PARITY.md`), not bit for bit. A few things worth knowing:
 
 - The grouper's decode (`grouper/decode.cpp`) is the package's `decode.py` step by step. Its two clusterings, the
   average linkage of a window's notes and the merging of the tracklets, share one routine (`agglomerate`) that merges
