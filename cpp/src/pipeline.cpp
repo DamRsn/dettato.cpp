@@ -444,9 +444,9 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
         const Backend& backend = be_drums ? *be_drums : *be; // its cancel check: a cancel waits for this thread
         DrumResult r;
         backend.throwIfCancelled();
-        const std::vector<float> x44 = resample(mono.data(), mono.size(), sample_rate, 44100.0, backend.threads());
+        std::vector<float> x44 = resample(mono.data(), mono.size(), sample_rate, 44100.0, backend.threads());
         backend.throwIfCancelled();
-        r.hits = dr->transcribe(x44.data(), x44.size(), &r.info);
+        r.hits = dr->transcribe(std::move(x44), &r.info);
         r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         return r;
     };
@@ -476,7 +476,7 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
         DTT_REQUIRE(Error::Cancelled, report(Stage::Transcribing, 0.0f), "cancelled");
 
         const Grouper::Retune rt = gr->retune(x16.data(), x16.size());
-        const std::vector<float>& y = rt.y;
+        const std::span<const float> y = rt.shift != 0.0 ? std::span<const float>(rt.y) : std::span<const float>(x16);
         lap("tuning check (+ retune)");
 
         // 2. ONE transcriber pass on y, 8 s windows every 4 s. Two sinks read it as it streams: the evidence
@@ -497,6 +497,7 @@ Transcription Pipeline::Impl::transcribe(std::span<const float> mono, double sam
 
         const Maps maps = transcriber().run(y.data(), y.size(), ro);
         lap("transcriber (one pass)");
+        trimHeap(); // what the pass freed as it went: the stores' frames in flight are half a gigabyte on a long song
         start_drums();
 
         // 3. the evidence repairer (notes on y's time axis)

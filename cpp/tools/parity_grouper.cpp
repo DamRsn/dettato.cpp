@@ -960,7 +960,7 @@ int main(int argc, char** argv)
             for (int given = retunes ? 1 : 0; given >= 0; given--) {
                 std::printf("[e2e] from the audio and the input notes%s\n",
                             retunes ? (given ? " (the reference's retuned audio)" : " (our resampler)") : "");
-                const std::vector<float>& y = given ? fx.y : rt.y;
+                const std::vector<float>& y = given ? fx.y : (rt.shift != 0.0 ? rt.y : fx.audio);
                 const double r = given ? fx.r : rt.r;
 
                 // the features: those of the features stage when it ran on the same audio and ratio

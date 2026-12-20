@@ -372,7 +372,8 @@ int main(int argc, char** argv)
             std::printf(
                 "  %-18s ours %.17g ref %.17g (rel %.2e)  %s\n", "gain", gain, gref, gd, gd <= g_tol ? "ok" : "FAIL");
 
-            const auto x = DrumFeatures::normalise(x44.data(), x44.size());
+            auto x = x44;
+            DrumFeatures::normalise(x);
             int T = 0;
             auto t0 = std::chrono::steady_clock::now();
             const auto f = features.compute(x.data(), x.size(), x16ref.data(), x16ref.size(), T, be.threads());
@@ -482,7 +483,8 @@ int main(int argc, char** argv)
 
             {
                 // the stage step by step on Python's 16 kHz signal
-                const auto x = DrumFeatures::normalise(x44.data(), x44.size());
+                auto x = x44;
+                DrumFeatures::normalise(x);
                 int T = 0;
                 const auto f = features.compute(x.data(), x.size(), x16ref.data(), x16ref.size(), T, be.threads());
                 const DrumProbs Pf = nets.run(f.data(), T, false);
@@ -501,7 +503,7 @@ int main(int argc, char** argv)
             {
                 // shorter than 0.1 s: no hits, router None (NaN here), as the reference
                 DrumInfo i0;
-                const auto h0 = dt.transcribe(x44.data(), std::min<size_t>(x44.size(), 4409), &i0);
+                const auto h0 = dt.transcribe({x44.begin(), x44.begin() + std::min<size_t>(x44.size(), 4409)}, &i0);
                 const bool ok = h0.empty() && std::isnan(i0.router) && i0.model.empty();
                 g_fail += ok ? 0 : 1;
                 std::printf("  %-18s %zu hits, router %f, model '%s'  %s\n",
@@ -515,7 +517,7 @@ int main(int argc, char** argv)
             // the stage as the pipeline calls it: our resampler in place of the reference's
             DrumInfo info2;
             const auto t0 = std::chrono::steady_clock::now();
-            const auto h2 = dt.transcribe(x44.data(), x44.size(), &info2);
+            const auto h2 = dt.transcribe(x44, &info2);
             const double ms = msSince(t0);
             compareHits("transcribe()", h2, ref, false);
             std::printf("    router %.6f -> %s  (%.0f ms)\n", info2.router, info2.model.c_str(), ms);

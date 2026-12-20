@@ -36,8 +36,8 @@ public:
     /** level_gain: 10^(-18/20) / (rms + 1e-9). */
     static double levelGain(const float* x, size_t n);
 
-    /** x44 * levelGain(x44, n). */
-    static std::vector<float> normalise(const float* x44, size_t n);
+    /** x44 *= levelGain(x44). */
+    static void normalise(std::vector<float>& x44);
 
     /**
      * @param x the level-normalised signal (normalise()): n samples at 44.1 kHz.

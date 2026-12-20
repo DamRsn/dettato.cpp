@@ -99,16 +99,13 @@ void DrumFeatures::logspec(
     });
 }
 
-std::vector<float> DrumFeatures::normalise(const float* x44, size_t n)
+void DrumFeatures::normalise(std::vector<float>& x44)
 {
-    const float g32 = static_cast<float>(levelGain(x44, n));
-    std::vector<float> x(n);
+    const float gain = static_cast<float>(levelGain(x44.data(), x44.size()));
 
-    for (size_t i = 0; i < n; i++) {
-        x[i] = x44[i] * g32;
+    for (float& v: x44) {
+        v *= gain;
     }
-
-    return x;
 }
 
 std::vector<float>

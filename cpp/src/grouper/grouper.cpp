@@ -922,8 +922,6 @@ Grouper::Retune Grouper::retune(const float* x16, size_t n) const
 
     if (rt.shift != 0.0) {
         rt.y = resample(x16, n, SR, SR / rt.r, mBe.threads());
-    } else {
-        rt.y.assign(x16, x16 + n);
     }
 
     return rt;
@@ -944,13 +942,6 @@ GroupPredictions
 
     if (N == 0) {
         return P;
-    }
-
-    // _Song: the audio as 16-bit samples
-    std::vector<int16_t> pcm(n);
-
-    for (size_t i = 0; i < n; i++) {
-        pcm[i] = static_cast<int16_t>(std::clamp(std::nearbyint(y[i] * 32768.0f), -32768.0f, 32767.0f));
     }
 
     std::vector<float> on_all(N);
@@ -985,8 +976,8 @@ GroupPredictions
             std::vector<float> x(L, 0.0f);
             const long lo = std::max(s0, 0L), hi = std::min(s0 + L, static_cast<long>(n));
 
-            for (long i = lo; i < hi; i++) {
-                x[i - s0] = static_cast<float>(pcm[i]) / 32768.0f;
+            for (long i = lo; i < hi; i++) { // _Song keeps the audio as 16-bit samples
+                x[i - s0] = std::clamp(std::nearbyint(y[i] * 32768.0f), -32768.0f, 32767.0f) / 32768.0f;
             }
 
             mFront->logHcqt(x.data(), L, in.X.data() + k * xs, Pw[k].data());

@@ -43,11 +43,11 @@ struct GroupFeatures {
 /**
  * Stage 3. Usage, with the one transcriber pass the pipeline shares between the evidence repairer and the grouper:
  *
- *     const Grouper::Retune rt = gr.retune(x16, n);
+ *     const Grouper::Retune rt = gr.retune(x16, n); // y: rt.y, or x16 itself when the recording is left as it is
  *     auto store = gr.makeStoreSink();
- *     tr.run(rt.y.data(), rt.y.size(), options); // options: sink = store, both taps, sub_maps = &maps2
- *     auto f = gr.featuresFromStore(rt.y.data(), rt.y.size(), notes_y, *store, maps2, tr);
- *     auto P = gr.predict(rt.y.data(), rt.y.size(), f);
+ *     tr.run(y, n_y, options); // options: sink = store, both taps, sub_maps = &maps2
+ *     auto f = gr.featuresFromStore(y, n_y, notes_y, *store, maps2, tr);
+ *     auto P = gr.predict(y, n_y, f);
  *     auto tracks = gr.tracks(f, gr.decode(f, P), rt.r);
  */
 class Grouper
@@ -59,8 +59,8 @@ public:
     Grouper& operator=(const Grouper&) = delete;
 
     /**
-     * The tuning normalisation: y is the audio on A440 (a copy of x16 when it is not retuned). delta: the tuning in
-     * cents, with its strength; shift: the retune applied, in cents;
+     * The tuning normalisation: y is the audio on A440, which is x16 itself when it is not retuned (shift 0; the
+     * vector is then empty). delta: the tuning in cents, with its strength; shift: the retune applied, in cents;
      * r: its ratio, a time on x16 being r times the time on y.
      */
     struct Retune {
@@ -72,7 +72,7 @@ public:
 
     /**
      * A sink for the transcriber pass on y (both taps, any hop that contains the hop-0.5 windows: 0.5 or 0.25). It
-     * keeps the float16-accumulated taps of the hop-0.5 windows at the (frame, lane) pairs a note could read (near
+     * keeps the taps of the hop-0.5 windows, as float16, at the (frame, lane) pairs a note could read (near
      * onsets in the final maps), so that featuresFromStore can gather them later; memory grows with the note frames.
      */
     std::unique_ptr<TapSink> makeStoreSink() const;
