@@ -9,7 +9,6 @@
 
 #include "backend.hpp"
 #include "common.hpp"
-#include "ggml_compat.hpp"
 #include "graph.hpp"
 #include "grouper/front.hpp"
 #include "model_file.hpp"

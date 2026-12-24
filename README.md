@@ -59,7 +59,7 @@ cmake --preset release
 cmake --build --preset release --parallel 4
 ```
 
-It fetches ggml v1.0.0 when it configures. [docs/BUILDING.md](docs/BUILDING.md) has the presets and options.
+It fetches [ggml-static](https://github.com/DamRsn/ggml-static), which brings ggml, when it configures. [docs/BUILDING.md](docs/BUILDING.md) has the presets and options.
 
 ## Weights
 
@@ -119,9 +119,8 @@ add_subdirectory(third_party/dettato.cpp/cpp)
 target_link_libraries(my_app PRIVATE dettato_ggml)
 ```
 
-If the host already builds ggml (NeuralNote builds it for muscriptor.cpp), add ggml first. Then dettato.cpp links to that ggml
-instead of fetching a second copy, since a binary can only have one ggml. It works with ggml v1.0.0 and with the older ggml
-that muscriptor.cpp uses, so NeuralNote can build both on one ggml.
+A binary can only have one ggml. To use dettato.cpp with another library built on [ggml-static](https://github.com/DamRsn/ggml-static), such as
+muscriptor.cpp, add ggml-static before both and they share it.
 
 ## Docs
 

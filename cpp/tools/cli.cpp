@@ -102,7 +102,7 @@ int main(int argc, char** argv)
                 return 2;
             }
         } else if (a == "--list-devices") {
-            const auto d = dtt::availableDevices();
+            const auto d = ggs::availableDevices();
 
             for (size_t k = 0; k < d.size(); k++) {
                 std::printf("%2zu  %-7s %s%s\n",
@@ -129,16 +129,16 @@ int main(int argc, char** argv)
     }
 
     if (verbose) {
-        dtt::setLogCallback(
-            [](dtt::LogLevel, std::string_view text) { std::fwrite(text.data(), 1, text.size(), stderr); },
-            dtt::LogLevel::Debug);
+        ggs::setLogCallback(
+            [](ggs::LogLevel, std::string_view text) { std::fwrite(text.data(), 1, text.size(), stderr); },
+            ggs::LogLevel::Debug);
     }
 
     dtt::LoadOptions lo;
     lo.n_threads = threads;
 
     if (device == "cpu") {
-        lo.device = dtt::availableDevices().size() - 1;
+        lo.device = ggs::availableDevices().size() - 1;
     } else if (device != "auto") {
         lo.device = std::stoul(device);
     }

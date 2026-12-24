@@ -9,7 +9,7 @@
 - For the GPU: the Vulkan SDK (headers, loader, SPIR-V headers and `glslc`; on Ubuntu
   `apt install libvulkan-dev spirv-headers glslc`), or Xcode for Metal. Without either, the CPU backend is built.
 
-ggml v1.0.0 is fetched at configure time (pinned by commit), and Catch2 v3.11.0 when the tests are built.
+[ggml-static](https://github.com/DamRsn/ggml-static) is fetched at configure time (pinned by commit) and fetches ggml, and Catch2 v3.11.0 when the tests are built.
 
 ## Presets
 
@@ -34,15 +34,15 @@ Build trees go next to `cpp/` (`build`, `build-cpu`, ...). Without presets: `cma
 
 | Option | Default | |
 |---|---|---|
-| `DETTATO_VULKAN` | ON when the Vulkan SDK is found (not on Apple) | the ggml Vulkan backend |
-| `DETTATO_METAL` | ON on Apple | the ggml Metal backend (shaders embedded in the library) |
-| `DETTATO_NATIVE` | OFF | build ggml for this machine's CPU only. Never for a binary you ship |
 | `DETTATO_BUILD_TOOLS` | ON at top level | `dettato_cli`, `dettato_bench` and the parity tools |
 | `DETTATO_BUILD_TESTS` | ON at top level | `dettato_tests` (Catch2) |
-| `FETCHCONTENT_SOURCE_DIR_GGML` | | a local ggml checkout instead of fetching it |
+| `FETCHCONTENT_SOURCE_DIR_GGML_STATIC` | | a local ggml-static checkout instead of fetching it |
 
-The `DETTATO_VULKAN` / `DETTATO_METAL` / `DETTATO_NATIVE` options only apply when dettato.cpp fetches ggml itself. A host
-that provides ggml configures it.
+ggml-static's own options choose the backends and the CPU instruction sets: `GGS_VULKAN`, `GGS_METAL`,
+`GGS_CPU_VARIANTS`, `GGS_NATIVE` and others
+([list](https://github.com/DamRsn/ggml-static/blob/main/docs/BUILDING.md#options)). When dettato.cpp fetches ggml-static
+itself, it turns `GGS_LLAMAFILE` on and `GGS_GGML_FP32_ACCUM` off, which is faster on the CPU. A parent project that adds
+ggml-static first chooses for all its libraries.
 
 ## Using it from another CMake project
 
@@ -51,13 +51,13 @@ The library is the static target `dettato_ggml`. A host includes one header, `de
 ```cmake
 add_subdirectory(third_party/dettato.cpp/cpp)
 target_link_libraries(my_app PRIVATE dettato_ggml)
+ggs_add_metal_library(my_app)
 ```
 
-A binary can only hold one copy of ggml. If the host already builds ggml (NeuralNote builds it for muscriptor.cpp), add
-ggml first: `dettato.cpp` sees the `ggml` target and links against it instead of fetching its own. That ggml can be
-v1.0.0, or the v0.23 fork muscriptor.cpp pins (DamRsn/ggml `b01bbb8`), so the two libraries can share one: add
-muscriptor.cpp first and dettato.cpp builds on its ggml. CI builds and tests dettato.cpp on both. For the CPU backend, `GGML_LLAMAFILE=ON` makes the small f32 matmuls of the drum and grouper graphs 2-4x
-faster.
+`ggs_add_metal_library` ships the precompiled Metal shaders with the executable or the bundle, and does nothing elsewhere.
+
+A binary can only hold one copy of ggml. To use dettato.cpp with another library built on ggml-static, such as
+muscriptor.cpp, add ggml-static before both and they share it.
 
 `DETTATO_BUILD_TOOLS` and `DETTATO_BUILD_TESTS` default to OFF under `add_subdirectory`.
 
@@ -76,6 +76,5 @@ faster.
 - **Windows**: CI builds with MSVC, CPU only and with the Vulkan backend (Vulkan SDK 1.4.363, Ninja, from a Visual
   Studio developer prompt so that ggml's shader generator finds `cl`), and with clang-cl and lld-link, which is how
   NeuralNote builds it. It runs the tests on the CPU; Vulkan has not
-  run on a Windows GPU yet. With its own ggml, dettato.cpp delay-loads `vulkan-1.dll` and checks for it before the first
-  Vulkan call, so a Vulkan build still starts, on the CPU, on a machine without Vulkan; inside a host that brings ggml
-  (NeuralNote, through muscriptor.cpp) the same check applies.
+  run on a Windows GPU yet. ggml-static delay-loads `vulkan-1.dll` and checks for it before the first Vulkan
+  call, so a Vulkan build still starts, on the CPU, on a machine without Vulkan.
