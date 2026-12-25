@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "dettato/dettato.hpp"
@@ -140,7 +142,16 @@ int main(int argc, char** argv)
     if (device == "cpu") {
         lo.device = ggs::availableDevices().size() - 1;
     } else if (device != "auto") {
-        lo.device = std::stoul(device);
+        size_t index = 0;
+        const char* end = device.data() + device.size();
+        const auto [last, error] = std::from_chars(device.data(), end, index);
+
+        if (error != std::errc {} || last != end) {
+            std::fprintf(stderr, "--device requires auto, cpu or an index from --list-devices\n");
+            return 2;
+        }
+
+        lo.device = index;
     }
 
     const auto t0 = std::chrono::steady_clock::now();
