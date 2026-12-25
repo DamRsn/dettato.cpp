@@ -115,7 +115,8 @@ TEST_CASE("describe() names every error", "[pure][api]")
                E::OutOfMemory,
                E::Cancelled,
                E::InvalidArgument,
-               E::Internal}) {
+               E::Internal,
+               E::UnsupportedCpu}) {
         CHECK(std::string(dtt::describe(e)).size() > 3);
     }
 }

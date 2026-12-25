@@ -18,13 +18,9 @@ option(DETTATO_BUILD_TESTS "Build the test suite (fetches Catch2)" ${PROJECT_IS_
 # ggml-static brings ggml, its build settings and the device selection. A parent project that adds its own first shares
 # it with every library that uses it, as a binary can hold only one ggml. To use a local checkout, configure with
 #   -DFETCHCONTENT_SOURCE_DIR_GGML_STATIC=/path/to/ggml-static
-set(DETTATO_GGML_STATIC_COMMIT 40fc0f8eb9af73c21e4ef4967e88beaccef5a654)
+set(DETTATO_GGML_STATIC_COMMIT bfe846bf4f2ab9bc70e3d1d3e8ebb3bd7797a890)
 
 if(NOT TARGET ggml_static)
-    # 2.4x faster on the CPU of an M1 Pro than ggml-static's defaults. A parent project chooses for all its libraries.
-    set(GGS_LLAMAFILE ON CACHE BOOL "Use ggml's llamafile matmul kernels on the CPU")
-    set(GGS_GGML_FP32_ACCUM OFF CACHE BOOL "Accumulate F16 matmuls in fp32 on ARM")
-
     include(FetchContent)
     FetchContent_Declare(ggml_static
         GIT_REPOSITORY https://github.com/DamRsn/ggml-static.git

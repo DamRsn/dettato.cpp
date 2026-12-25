@@ -1,7 +1,7 @@
 # API
 
-Everything is in `cpp/include/dettato/dettato.hpp` (it includes `dettato/error.hpp`, the error codes, and
-`dettato/log.hpp`, the log callback), namespace `dtt`.
+Everything is in `cpp/include/dettato/dettato.hpp`, namespace `dtt`. It includes `dettato/error.hpp`, the error codes, and
+ggml-static's `ggml_static/device.hpp` and `ggml_static/log.hpp`, the devices and the log callback, namespace `ggs`.
 The shape follows muscriptor.cpp's `msl::Transcriber`: a static `load()` returning `std::expected`, a blocking
 `transcribe()`, options structs with `should_cancel` and `on_progress` callbacks, a device list, and a log callback.
 
@@ -57,6 +57,7 @@ Errors:
 | `UnsupportedCheckpointVersion` | a dettato GGUF of another format version (this library reads version 1) |
 | `DeviceUnavailable` | the device index is out of range, the backend cannot start, or it cannot run one of the networks' operations |
 | `OutOfMemory` | no room for the weights or a network's compute buffer, on the device or the host |
+| `UnsupportedCpu` | the CPU has the instruction set of none of the CPU variants of the build (`GGS_CPU_VARIANTS`), or not of the one `GGS_CPU_VARIANT` names |
 | `Cancelled` | `should_cancel` returned true |
 | `Internal` | anything else. Auto does not retry it on the CPU |
 

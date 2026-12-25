@@ -7,7 +7,10 @@
   versions do not get `std::expected`; with libc++, Clang 17+), Apple Clang 15+ (Xcode 15), or MSVC 19.38+ (Visual
   Studio 2022 17.8).
 - For the GPU: the Vulkan SDK (headers, loader, SPIR-V headers and `glslc`; on Ubuntu
-  `apt install libvulkan-dev spirv-headers glslc`), or Xcode for Metal. Without either, the CPU backend is built.
+  `apt install libvulkan-dev spirv-headers glslc`). Without it, the CPU backend is built.
+- On a Mac: Xcode with its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), which configuring checks for.
+  Without the toolchain, `-DGGS_METAL_PRECOMPILED=OFF` compiles the shaders at run time and `-DGGS_METAL=OFF` builds for
+  the CPU only.
 
 [ggml-static](https://github.com/DamRsn/ggml-static) is fetched at configure time (pinned by commit) and fetches ggml, and Catch2 v3.11.0 when the tests are built.
 
@@ -40,8 +43,7 @@ Build trees go next to `cpp/` (`build`, `build-cpu`, ...). Without presets: `cma
 
 ggml-static's own options choose the backends and the CPU instruction sets: `GGS_VULKAN`, `GGS_METAL`,
 `GGS_CPU_VARIANTS`, `GGS_NATIVE` and others
-([list](https://github.com/DamRsn/ggml-static/blob/main/docs/BUILDING.md#options)). When dettato.cpp fetches ggml-static
-itself, it turns `GGS_LLAMAFILE` on and `GGS_GGML_FP32_ACCUM` off, which is faster on the CPU. A parent project that adds
+([list](https://github.com/DamRsn/ggml-static/blob/main/docs/BUILDING.md#options)). A parent project that adds
 ggml-static first chooses for all its libraries.
 
 ## Using it from another CMake project
@@ -64,7 +66,9 @@ muscriptor.cpp, add ggml-static before both and they share it.
 ## Notes per platform
 
 - **Linux**: tested with Vulkan on an NVIDIA RTX 5060 and on Intel Arc integrated graphics (Mesa), and with the CPU
-  backend. The CPU build targets baseline x86-64.
+  backend. On x86-64 the CPU backend takes the instruction set of the compiler flags, which is slow
+  by default: see [ggml-static](https://github.com/DamRsn/ggml-static/blob/main/docs/BUILDING.md#x86-instruction-sets)
+  for `GGS_CPU_VARIANTS` and `GGS_NATIVE`.
 - **macOS**: CI builds the Metal backend on Apple Silicon, but GitHub's runners expose Apple's paravirtual GPU, which has
   no simdgroup operations, so ggml-metal runs no matmul there: the model tests run on the CPU (and check that Auto falls
   back to it). The first run on an Apple Silicon Mac (by Oli Larkin) found that the drum model's attention uses

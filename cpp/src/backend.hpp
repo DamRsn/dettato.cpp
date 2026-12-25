@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 
 #include <ggml-cpp.h>
@@ -31,7 +30,10 @@ public:
      */
     Backend(size_t device, int n_threads);
 
-    /** As a command line names it: "cpu", "gpu" (Auto's GPU, else an error), "auto" (that GPU, else the CPU), an index. */
+    /**
+     * As a command line names it: "cpu", "gpu" (Auto's GPU, else an error), "auto" (that GPU, else the CPU), an
+     * index.
+     */
     Backend(const std::string& device, int n_threads);
 
     /** @return Another backend on the same GPU: a ggml backend runs one graph at a time. */
@@ -67,18 +69,11 @@ public:
     /** Throws Error::DeviceUnavailable when the backend cannot run an op of the graph. what names the network. */
     void requireSupported(struct ggml_cgraph* graph, const char* what) const;
 
-    /**
-     * Whether a matmul may broadcast its first operand over dim 3 (a [K, M, C, 1] x b [K, N, C, B]). Where it
-     * cannot, the PitchMix blocks repeat their matrices per window.
-     */
-    bool matmulBroadcastsDim3() const;
-
 private:
     Backend(ggml_backend_t backend, ggs::Device device, int n_threads);
 
     ggml_backend_ptr mBackend;
     ggs::Device mDevice;
-    mutable int mBcast3 = -1; // matmulBroadcastsDim3(), probed once
     std::function<bool()> mCancel;
     bool mIsCpu = true;
     int mThreads = 1;

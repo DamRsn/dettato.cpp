@@ -40,8 +40,16 @@ namespace
         try {
             return f();
         } catch (const ggs::Exception& e) {
-            throw Failure(e.error() == ggs::Error::OutOfMemory ? Error::OutOfMemory : Error::DeviceUnavailable,
-                          e.what());
+            switch (e.error()) {
+                case ggs::Error::DeviceUnavailable:
+                    throw Failure(Error::DeviceUnavailable, e.what());
+                case ggs::Error::OutOfMemory:
+                    throw Failure(Error::OutOfMemory, e.what());
+                case ggs::Error::UnsupportedCpu:
+                    throw Failure(Error::UnsupportedCpu, e.what());
+            }
+
+            throw;
         }
     }
 
@@ -158,19 +166,6 @@ std::string Backend::firstUnsupportedOp(ggml_cgraph* graph) const
     }
 
     return {};
-}
-
-bool Backend::matmulBroadcastsDim3() const
-{
-    if (mBcast3 < 0) {
-        ggml_init_params p {4 * ggml_tensor_overhead(), nullptr, true};
-        const ggml_context_ptr ctx(ggml_init(p));
-        ggml_tensor* a = ggml_new_tensor_4d(ctx.get(), GGML_TYPE_F32, 8, 8, 2, 1);
-        ggml_tensor* b = ggml_new_tensor_4d(ctx.get(), GGML_TYPE_F32, 8, 16, 2, 4);
-        mBcast3 = ggml_backend_supports_op(mBackend.get(), ggml_mul_mat(ctx.get(), a, b)) ? 1 : 0;
-    }
-
-    return mBcast3 == 1;
 }
 
 } // namespace dtt
