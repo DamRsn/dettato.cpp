@@ -51,7 +51,7 @@ same time as the grouper. On the CPU the same song takes about 2.5 minutes with 
 ## Build
 
 You need CMake 3.24 and a C++23 compiler (GCC 13, Clang 19 or Visual Studio 2022). For the GPU you need the Vulkan SDK, or
-Xcode with its Metal toolchain on a Mac. Without the Vulkan SDK it builds for the CPU. [docs/BUILDING.md](docs/BUILDING.md)
+Xcode with its Metal toolchain on an Apple Silicon Mac. Without the Vulkan SDK it builds for the CPU. [docs/BUILDING.md](docs/BUILDING.md)
 says how to build on a Mac without the toolchain.
 
 ```bash

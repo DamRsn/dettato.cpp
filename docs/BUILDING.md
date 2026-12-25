@@ -8,7 +8,7 @@
   Studio 2022 17.8).
 - For the GPU: the Vulkan SDK (headers, loader, SPIR-V headers and `glslc`; on Ubuntu
   `apt install libvulkan-dev spirv-headers glslc`). Without it, the CPU backend is built.
-- On a Mac: Xcode with its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), which configuring checks for.
+- On an Apple Silicon Mac: Xcode with its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`), which configuring checks for.
   Without the toolchain, `-DGGS_METAL_PRECOMPILED=OFF` compiles the shaders at run time and `-DGGS_METAL=OFF` builds for
   the CPU only.
 
@@ -25,7 +25,7 @@ ctest --preset release
 
 | Preset | What |
 |---|---|
-| `release` | Release, the default GPU backend: Metal on Apple, Vulkan when the SDK is found, else CPU only |
+| `release` | Release, the default GPU backend: Metal on Apple Silicon, Vulkan when the SDK is found, else CPU only |
 | `cpu` | Release, CPU only |
 | `debug` | Debug |
 | `macos-arm64`, `macos-x86_64` | One architecture per build tree (a universal build is two trees and `lipo`) |

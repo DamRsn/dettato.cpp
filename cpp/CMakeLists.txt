@@ -18,7 +18,7 @@ option(DETTATO_BUILD_TESTS "Build the test suite (fetches Catch2)" ${PROJECT_IS_
 # ggml-static brings ggml, its build settings and the device selection. A parent project that adds its own first shares
 # it with every library that uses it, as a binary can hold only one ggml. To use a local checkout, configure with
 #   -DFETCHCONTENT_SOURCE_DIR_GGML_STATIC=/path/to/ggml-static
-set(DETTATO_GGML_STATIC_COMMIT bfe846bf4f2ab9bc70e3d1d3e8ebb3bd7797a890)
+set(DETTATO_GGML_STATIC_COMMIT 68c7ff33994d9fd751bc05b105823fef14d65811)
 
 if(NOT TARGET ggml_static)
     include(FetchContent)
